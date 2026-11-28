@@ -216,6 +216,53 @@ class RemoteSimulatorControllerTest {
 	}
 
 	@Test
+	void unsavedFactoryIsSimulatedUnderTheDefaultId()
+	throws Exception {
+		final Factory unsavedFactory = TestFactories.createFactory(null);
+		final RemoteSimulatorController unsavedController = new RemoteSimulatorController(unsavedFactory, null, "localhost", service.getPort(), FACTORY_ID);
+
+		try {
+			unsavedController.startAnimation();
+			TestConditions.waitUntil("the model of the service is displayed", () -> unsavedController.getCanvas() != unsavedFactory);
+
+			assertThat(service.getStartedFactoryIds()).containsExactly(FACTORY_ID);
+			// The displayed copies keep no ID, so that saving the factory asks the user for a name.
+			assertThat(unsavedController.getCanvas().getId()).isNull();
+		}
+		finally {
+			unsavedController.stopAnimation();
+		}
+
+		assertThat(service.isSimulated(FACTORY_ID)).isFalse();
+	}
+
+	@Test
+	void nameGivenWhenSavingDuringTheSimulationIsKept()
+	throws Exception {
+		final Factory unsavedFactory = TestFactories.createFactory(null);
+		final RemoteSimulatorController unsavedController = new RemoteSimulatorController(unsavedFactory, null, "localhost", service.getPort(), FACTORY_ID);
+
+		try {
+			unsavedController.startAnimation();
+			TestConditions.waitUntil("the model of the service is displayed", () -> unsavedController.getCanvas() != unsavedFactory);
+
+			// As the viewer does when the user saves the factory under a new name.
+			final Factory savedFactory = (Factory) unsavedController.getCanvas();
+			savedFactory.setId("saved.factory");
+
+			TestConditions.waitUntil("a new model of the service is displayed", () -> unsavedController.getCanvas() != savedFactory);
+			assertThat(unsavedController.getCanvas().getId()).isEqualTo("saved.factory");
+		}
+		finally {
+			unsavedController.stopAnimation();
+		}
+
+		// The simulation started under the default ID is the one stopped.
+		assertThat(service.isSimulated(FACTORY_ID)).isFalse();
+		assertThat(unsavedController.getCanvas().getId()).isEqualTo("saved.factory");
+	}
+
+	@Test
 	void unreachableServiceIsReported()
 	throws Exception {
 		final int port = service.getPort();

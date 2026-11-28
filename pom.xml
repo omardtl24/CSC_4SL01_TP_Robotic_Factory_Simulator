@@ -30,6 +30,21 @@
 		<jgrapht.version>1.5.2</jgrapht.version>
 	</properties>
 
+	<profiles>
+		<!-- Since JDK 26, the JVM warns when Jackson sets the final fields of the model (e.g. the position of the
+			 shapes) while reading JSON text. This option allows it without the warning, but older JVMs refuse to
+			 start with it, hence the profile. The argLine property is read by maven-surefire-plugin. -->
+		<profile>
+			<id>final-field-mutation</id>
+			<activation>
+				<jdk>[26,)</jdk>
+			</activation>
+			<properties>
+				<argLine>--enable-final-field-mutation=ALL-UNNAMED</argLine>
+			</properties>
+		</profile>
+	</profiles>
+
 	<dependencyManagement>
 		<dependencies>
 			<!-- Aligns the versions of Jackson and the other libraries of the plain robotsim module with Spring Boot. -->

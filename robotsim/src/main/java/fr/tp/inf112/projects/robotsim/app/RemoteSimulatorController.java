@@ -8,6 +8,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -21,7 +22,10 @@ import fr.tp.inf112.projects.robotsim.model.Factory;
 
 /**
  * Controller running the simulation of the factory on the simulation microservice instead of in this application.
- * The factory is identified by its ID, so it must have been saved on the persistence server read by the service.
+ * The factory is identified by its ID, and is saved on the persistence server read by the service if it is not
+ * stored there yet. A factory without ID (never saved by the user) is simulated under a default ID, but keeps no ID
+ * in the viewer, so that saving it still asks the user for a name. Once saved, the displayed copies of the simulated
+ * model take that name, while the simulation keeps running on the service under the ID it was started with.
  * While the simulation runs, the model simulated by the service is periodically read and displayed in place of the
  * local one.
  */
@@ -43,14 +47,34 @@ public class RemoteSimulatorController extends SimulatorController {
 
 	private final ObjectMapper objectMapper;
 
+	/**
+	 * ID under which a factory without ID is simulated, or {@code null} if such a factory cannot be simulated.
+	 */
+	private final String defaultFactoryId;
+
 	private Thread viewerUpdateThread;
+
+	/**
+	 * ID of the factory simulated by the service, which differs from the displayed one when a factory simulated
+	 * under the default ID is saved by the user with another name.
+	 */
+	private String simulatedFactoryId;
 
 	public RemoteSimulatorController(final Factory factoryModel,
 									 final CanvasPersistenceManager persistenceManager,
 									 final String simulationHost,
 									 final int simulationPort) {
+		this(factoryModel, persistenceManager, simulationHost, simulationPort, null);
+	}
+
+	public RemoteSimulatorController(final Factory factoryModel,
+									 final CanvasPersistenceManager persistenceManager,
+									 final String simulationHost,
+									 final int simulationPort,
+									 final String defaultFactoryId) {
 		super(factoryModel, persistenceManager);
 
+		this.defaultFactoryId = defaultFactoryId;
 		this.simulationHost = simulationHost;
 		this.simulationPort = simulationPort;
 		httpClient = HttpClient.newHttpClient();
@@ -63,10 +87,11 @@ public class RemoteSimulatorController extends SimulatorController {
 	 */
 	@Override
 	public synchronized void startAnimation() {
-		final String factoryId = getFactoryId();
+		final String displayedFactoryId = getFactoryId();
+		final String factoryId = displayedFactoryId == null ? defaultFactoryId : displayedFactoryId;
 
 		if (factoryId == null) {
-			LOGGER.warning("The factory must be saved before being simulated by the simulation service.");
+			LOGGER.warning("The factory must have an ID to be simulated by the simulation service.");
 
 			return;
 		}
@@ -78,7 +103,7 @@ public class RemoteSimulatorController extends SimulatorController {
 		}
 
 		try {
-			if (!callSimulationMethod("start", factoryId)) {
+			if (!callSimulationMethod("start", factoryId) && !(persistFactory(factoryId) && callSimulationMethod("start", factoryId))) {
 				LOGGER.warning("The simulation service could not start simulating factory '" + factoryId + "'.");
 
 				return;
@@ -97,6 +122,7 @@ public class RemoteSimulatorController extends SimulatorController {
 
 		LOGGER.info("Factory '" + factoryId + "' is simulated by the simulation service.");
 
+		simulatedFactoryId = factoryId;
 		viewerUpdateThread = new Thread(() -> updateViewer(factoryId), "viewer-update-" + factoryId);
 		viewerUpdateThread.setDaemon(true);
 		viewerUpdateThread.start();
@@ -107,7 +133,7 @@ public class RemoteSimulatorController extends SimulatorController {
 	 */
 	@Override
 	public synchronized void stopAnimation() {
-		final String factoryId = getFactoryId();
+		final String factoryId = simulatedFactoryId == null ? getFactoryId() : simulatedFactoryId;
 
 		if (factoryId == null) {
 			return;
@@ -126,7 +152,38 @@ public class RemoteSimulatorController extends SimulatorController {
 		}
 		finally {
 			stopViewerUpdates();
+			simulatedFactoryId = null;
 		}
+	}
+
+	/**
+	 * Saves the displayed factory on the persistence server under the given ID, so that the simulation service can
+	 * read it. Called when the service could not start the simulation, which happens when the factory has never been
+	 * saved. A factory without ID is only given the ID while it is saved, so that the viewer still asks the user for
+	 * a name when saving it.
+	 * @return {@code true} if the factory was saved.
+	 */
+	private boolean persistFactory(final String factoryId)
+	throws IOException {
+		final CanvasPersistenceManager persistenceManager = getPersistenceManager();
+		final Canvas canvas = getCanvas();
+
+		if (persistenceManager == null || canvas == null) {
+			return false;
+		}
+
+		LOGGER.info("Saving factory '" + factoryId + "' on the persistence server before simulating it.");
+		final String displayedFactoryId = canvas.getId();
+		canvas.setId(factoryId);
+
+		try {
+			persistenceManager.persist(canvas);
+		}
+		finally {
+			canvas.setId(displayedFactoryId);
+		}
+
+		return true;
 	}
 
 	private void stopViewerUpdates() {
@@ -173,7 +230,7 @@ public class RemoteSimulatorController extends SimulatorController {
 					break;
 				}
 
-				setCanvas(remoteFactory);
+				displayRemoteFactory(remoteFactory);
 
 				Thread.sleep(VIEWER_UPDATE_PERIOD_MS);
 			}
@@ -185,6 +242,23 @@ public class RemoteSimulatorController extends SimulatorController {
 		catch (final IOException | URISyntaxException ex) {
 			LOGGER.log(Level.SEVERE, "Unable to read factory '" + factoryId + "' from the simulation service.", ex);
 			stopDisplayedModel();
+		}
+	}
+
+	/**
+	 * Displays a copy of the simulated model under the ID of the displayed one: no ID if the factory was never saved,
+	 * or the name the user gave it when saving it during the simulation.
+	 */
+	private void displayRemoteFactory(final Factory remoteFactory) {
+		final Canvas previousFactory = getCanvas();
+		final String displayedFactoryId = previousFactory == null ? remoteFactory.getId() : previousFactory.getId();
+		remoteFactory.setId(displayedFactoryId);
+
+		setCanvas(remoteFactory);
+
+		// The user may have saved the previous copy under a new name while it was being replaced.
+		if (previousFactory != null && !Objects.equals(previousFactory.getId(), displayedFactoryId)) {
+			remoteFactory.setId(previousFactory.getId());
 		}
 	}
 

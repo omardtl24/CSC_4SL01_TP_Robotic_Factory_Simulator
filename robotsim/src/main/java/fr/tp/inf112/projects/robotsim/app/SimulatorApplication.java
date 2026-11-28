@@ -43,6 +43,7 @@ public class SimulatorApplication {
 		final int persistencePort;
 		final String simulationHost;
 		final int simulationPort;
+		final String startupFactoryId;
 
 		try {
 			final ServiceConfig config = ServiceConfig.load(SimulatorApplication.class);
@@ -50,6 +51,7 @@ public class SimulatorApplication {
 			persistencePort = config.getInt("persistence.port");
 			simulationHost = config.getString("simulation.host");
 			simulationPort = config.getInt("simulation.port");
+			startupFactoryId = config.getString("simulator.factory.id");
 		}
 		catch (final IOException | RuntimeException ex) {
 			LOGGER.log(Level.SEVERE, "Unable to configure the robot simulator.", ex);
@@ -59,6 +61,7 @@ public class SimulatorApplication {
 
 		LOGGER.config("Using the persistence server " + persistenceHost + ":" + persistencePort
 					  + " and the simulation service " + simulationHost + ":" + simulationPort + ".");
+		LOGGER.config("The factory displayed at startup is simulated under the ID '" + startupFactoryId + "' until it is saved.");
 		
 		final Factory factory = new Factory(200, 200, "Simple Test Puck Factory", 5);
 		final Room room1 = new Room(factory, new RectangularShape(20, 20, 75, 75), "Production Room 1");
@@ -113,11 +116,14 @@ public class SimulatorApplication {
 				final PersistenceClient persistenceClient = new PersistenceClient(persistenceHost, persistencePort);
 				final RemoteFileCanvasChooser canvasChooser = new RemoteFileCanvasChooser("factory", "Puck Factory", persistenceClient);
 				// The simulation runs on the simulation service, which reads the factory from the persistence server:
-				// the factory must be saved before being simulated.
+				// the controller saves the factory there if it is not stored yet when the animation is started. The
+				// factory displayed at startup has no ID, so that saving it asks for a name: until then, it is
+				// simulated under the startup ID. Windows given different startup IDs run separate simulations.
 				final Component factoryViewer = new CanvasViewer(new RemoteSimulatorController(factory,
 																							   new RemoteFactoryPersistenceManager(canvasChooser, persistenceClient),
 																							   simulationHost,
-																							   simulationPort));
+																							   simulationPort,
+																							   startupFactoryId));
 				canvasChooser.setViewer(factoryViewer);
 				//new CanvasViewer(factory);
 			}
