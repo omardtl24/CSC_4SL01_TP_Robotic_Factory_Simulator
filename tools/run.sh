@@ -7,7 +7,8 @@
 #   tools/run.sh simulator    only the simulator window
 #   -n N / --num-windows N    open N windows, each one with its own factory id
 # Kafka: uses the broker already running on KAFKA_BOOTSTRAP_SERVERS, or starts the one in $KAFKA_HOME
-# (logs in target/kafka/). Without both, the windows just poll the service.
+# (logs in target/kafka/). Without both, the windows just poll the service. A broker started here is registered
+# in ZooKeeper (Kafka 3) after removing any stale registration, and deregistered (stopped before ZooKeeper) on exit.
 set -euo pipefail
 
 usage() {
@@ -113,9 +114,18 @@ uses_zookeeper() {
 	[ -x "$KAFKA_HOME/bin/zookeeper-server-start.sh" ] && [ -f "$KAFKA_HOME/config/zookeeper.properties" ]
 }
 
+# value of a key in a properties file of Kafka, or the default
+kafka_property() {
+	local file=$1 key=$2 default=$3 value
+	value=$(sed -n "s/^[[:space:]]*${key//./\\.}[[:space:]]*=[[:space:]]*//p" "$KAFKA_HOME/config/$file" 2>/dev/null | tail -1 | tr -d '\r')
+	echo "${value:-$default}"
+}
+
+# ZooKeeper and the broker run in their own session (setsid): Ctrl+C in the terminal reaches only this script,
+# which then stops the broker first, so that it deregisters itself from ZooKeeper, and ZooKeeper last
 run_zookeeper() {
 	cd "$KAFKA_HOME"
-	exec bin/zookeeper-server-start.sh config/zookeeper.properties
+	exec setsid bin/zookeeper-server-start.sh config/zookeeper.properties
 }
 
 run_kafka_broker() {
@@ -124,7 +134,29 @@ run_kafka_broker() {
 		# KRaft needs the storage to be formatted once
 		bin/kafka-storage.sh format --standalone --ignore-formatted -t "$(bin/kafka-storage.sh random-uuid)" -c config/server.properties
 	fi
-	exec bin/kafka-server-start.sh config/server.properties
+	exec setsid bin/kafka-server-start.sh config/server.properties
+}
+
+# Kafka 3: the broker registers itself in ZooKeeper as the ephemeral node /brokers/ids/<broker.id> (and /controller).
+# A broker that was killed without shutting down (closed terminal, kill -9, crash) leaves them behind until its
+# session expires, and a new broker with the same id then fails with NodeExistsException. The ZooKeeper started by
+# this script has no other broker, so these nodes can only be stale ones: they are removed.
+ZOOKEEPER_PORT=
+BROKER_ID=
+deregister_broker() {
+	[ -n "$ZOOKEEPER_PORT" ] && [[ "$BROKER_ID" =~ ^[0-9]+$ ]] || return 0
+	local nodes
+	nodes=$(printf 'get /brokers/ids/%s\nget /controller\n' "$BROKER_ID" \
+		| "$KAFKA_HOME/bin/zookeeper-shell.sh" "localhost:$ZOOKEEPER_PORT" 2>/dev/null) || return 0
+	if grep -q '"endpoints"' <<< "$nodes"; then
+		printf 'delete /brokers/ids/%s\n' "$BROKER_ID" \
+			| "$KAFKA_HOME/bin/zookeeper-shell.sh" "localhost:$ZOOKEEPER_PORT" > /dev/null 2>&1 || true
+		echo "$1: removed the registration of Kafka broker $BROKER_ID from ZooKeeper."
+	fi
+	if grep -q "\"brokerid\":$BROKER_ID[,}]" <<< "$nodes"; then
+		printf 'delete /controller\n' \
+			| "$KAFKA_HOME/bin/zookeeper-shell.sh" "localhost:$ZOOKEEPER_PORT" > /dev/null 2>&1 || true
+	fi
 }
 
 # ZooKeeper (if needed) then the broker, in background
@@ -134,34 +166,51 @@ start_kafka() {
 	mkdir -p "$KAFKA_LOG_DIR"
 
 	if uses_zookeeper; then
-		local zookeeper_port
-		zookeeper_port=$(sed -n 's/^[[:space:]]*clientPort[[:space:]]*=[[:space:]]*//p' "$KAFKA_HOME/config/zookeeper.properties" | tr -d '\r')
+		ZOOKEEPER_PORT=$(kafka_property zookeeper.properties clientPort 2181)
+		BROKER_ID=$(kafka_property server.properties broker.id 0)
 		( run_zookeeper ) > "$KAFKA_LOG_DIR/zookeeper.log" 2>&1 &
 		ZOOKEEPER_PID=$!
-		wait_for "ZooKeeper server (see $KAFKA_LOG_DIR/zookeeper.log)" "$ZOOKEEPER_PID" localhost "${zookeeper_port:-2181}"
+		wait_for "ZooKeeper server (see $KAFKA_LOG_DIR/zookeeper.log)" "$ZOOKEEPER_PID" localhost "$ZOOKEEPER_PORT"
+		deregister_broker "Stale broker from a previous run"
 	fi
 
 	( run_kafka_broker ) > "$KAFKA_LOG_DIR/kafka.log" 2>&1 &
 	KAFKA_PID=$!
 	wait_for "Kafka broker (see $KAFKA_LOG_DIR/kafka.log)" "$KAFKA_PID" "$KAFKA_HOST" "$KAFKA_PORT"
-	echo "Kafka broker started on $KAFKA_HOST:$KAFKA_PORT, logging to $KAFKA_LOG_DIR/."
+	echo "Kafka broker${BROKER_ID:+ $BROKER_ID} started on $KAFKA_HOST:$KAFKA_PORT, logging to $KAFKA_LOG_DIR/."
 }
 
-# kill and wait max 15s
+# SIGTERM (graceful shutdown) and wait max 30s, then SIGKILL
 stop_process() {
 	local pid=$1
 	[ -n "$pid" ] && kill "$pid" 2>/dev/null || return 0
-	for _ in $(seq 150); do
+	for _ in $(seq 300); do
 		kill -0 "$pid" 2>/dev/null || return 0
 		sleep 0.1
 	done
+	kill -9 "$pid" 2>/dev/null || true
 }
 
-# broker before ZooKeeper, it needs it to shut down
+# broker before ZooKeeper: on SIGTERM the broker deregisters itself from ZooKeeper, which must still run
 cleanup() {
+	trap '' INT TERM HUP
 	kill ${WINDOW_PIDS[@]+"${WINDOW_PIDS[@]}"} ${SIMULATION_PID:+"$SIMULATION_PID"} ${PERSISTENCE_PID:+"$PERSISTENCE_PID"} 2>/dev/null || true
-	stop_process "$KAFKA_PID"
+	if [ -n "$KAFKA_PID" ]; then
+		echo "Stopping the Kafka broker..."
+		stop_process "$KAFKA_PID"
+		# the broker did not shut down cleanly (killed after 30s): remove what it left in ZooKeeper
+		deregister_broker "Kafka broker stopped"
+		echo "Kafka broker stopped${ZOOKEEPER_PID:+ and deregistered from ZooKeeper}."
+	fi
 	stop_process "$ZOOKEEPER_PID"
+}
+
+# Ctrl+C, kill or closed terminal: exit, which runs cleanup
+on_exit_signals() {
+	trap cleanup EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+	trap 'exit 129' HUP
 }
 
 # use the running broker or start the one in KAFKA_HOME
@@ -212,7 +261,7 @@ case "$MODE" in
 			exit 1
 		fi
 		has_kafka_home || { echo "Set KAFKA_HOME to the installation directory of Kafka." >&2; exit 1; }
-		trap cleanup EXIT
+		on_exit_signals
 		start_kafka
 		wait "$KAFKA_PID"
 		;;
@@ -220,7 +269,7 @@ case "$MODE" in
 	simulation) run_simulation ;;
 	simulator) run_windows ;;
 	all)
-		trap cleanup EXIT
+		on_exit_signals
 		ensure_kafka
 
 		( run_persistence ) &

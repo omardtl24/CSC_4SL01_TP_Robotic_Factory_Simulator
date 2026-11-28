@@ -92,10 +92,23 @@ The broker is ready when its log prints `[KafkaServer id=0] started` (Kafka 3) o
 - **Startup order.** Start the broker before the simulation service and the windows. A factory started while the
   broker cannot be reached is simulated without events, and a window that cannot reach the broker within 5 seconds
   polls the simulation service instead; restart the simulation once the broker runs.
-- **Stopping.** Stop the broker before ZooKeeper (`Ctrl+C`, or `bin/kafka-server-stop.sh` then
-  `bin/zookeeper-server-stop.sh`). The events are kept in `/tmp/kafka-logs` (and `/tmp/zookeeper`) between runs.
-  If the broker no longer starts, for instance with an `InconsistentClusterIdException` after ZooKeeper was reset,
-  stop it, delete these directories, and start again (with Kafka 4, format the storage again).
+- **Stopping: always the broker first, then ZooKeeper** (`Ctrl+C` in the terminal of the broker, wait for
+  `[KafkaServer id=0] shut down completed`, then `Ctrl+C` in the terminal of ZooKeeper; or
+  `bin/kafka-server-stop.sh` then `bin/zookeeper-server-stop.sh`). With Kafka 3, the broker registers itself in
+  ZooKeeper under `/brokers/ids/0`, and only removes this registration when it shuts down cleanly while ZooKeeper
+  still runs. A broker killed with ZooKeeper (closed terminal, `kill -9`, both stopped at once) leaves it behind:
+  ZooKeeper keeps it in `/tmp/zookeeper`, and the next broker fails with a `NodeExistsException` ("Error while
+  creating ephemeral at /brokers/ids/0, node already exists"). To fix it, start ZooKeeper alone and remove the stale
+  registration before starting the broker (`tools/run.sh` does this by itself):
+
+  ```bash
+  bin/zookeeper-shell.sh localhost:2181 delete /brokers/ids/0
+  bin/zookeeper-shell.sh localhost:2181 delete /controller
+  ```
+
+- **Data between runs.** The events are kept in `/tmp/kafka-logs` (and `/tmp/zookeeper`) between runs. If the broker
+  no longer starts, for instance with an `InconsistentClusterIdException` after ZooKeeper was reset, stop it, delete
+  both directories, and start again (with Kafka 4, format the storage again).
 - **Watching the events.** From the installation directory of Kafka:
 
   ```bash
@@ -131,6 +144,10 @@ identifier: `SIMULATOR_FACTORY_ID=Other.factory mvn -q -pl robotsim exec:exec@si
 
 ## Running with `tools/run.sh`
 
+> **Note.** The `tools/run.sh` script was built with Claude (Anthropic's AI assistant) to make testing and
+> experimenting with the simulator faster. It isn't required by the exercises: every program can still be started on
+> its own, as [described above](#running-each-program-separately).
+
 ### Requirements
 
 The same as for [running each program separately](#requirements), plus Bash (Linux, macOS, WSL or Git Bash). To let
@@ -163,6 +180,23 @@ background, waits until they accept connections, then opens the simulator window
   when the last window is closed.
 - Without broker and without `KAFKA_HOME`, it prints a warning and runs the programs anyway: the windows then poll
   the simulation service. With `SIMULATION_UPDATE_MODE=polling` in `robotsim/.env`, it does not look for a broker.
+
+> **The broker the script starts is registered at startup and deregistered when the script stops.**
+>
+> - **Registering.** With Kafka 3, once ZooKeeper is up and before starting the broker, the script removes any
+>   registration of the broker (`/brokers/ids/<broker.id>`, and `/controller` if it names this broker) left in
+>   ZooKeeper by a broker that was not stopped cleanly. It prints `Stale broker from a previous run: removed the
+>   registration of Kafka broker 0 from ZooKeeper.` when it does. The new broker then registers itself, so it no
+>   longer fails with `NodeExistsException`.
+> - **Deregistering.** ZooKeeper and the broker run in their own session, so `Ctrl+C` (or closing the last window,
+>   `kill`, a closed terminal) reaches only the script. The script then stops the programs, stops the broker
+>   gracefully (it deregisters itself while ZooKeeper still runs), removes the registration itself if the broker
+>   had to be killed after 30 seconds, and stops ZooKeeper last. It prints `Kafka broker stopped and deregistered
+>   from ZooKeeper.`
+> - Wait for this message before starting the script again. Only `kill -9` on the script itself skips this cleanup:
+>   the broker and ZooKeeper then keep running, and the next run uses that broker.
+> - A broker that was not started by the script (already listening on `KAFKA_BOOTSTRAP_SERVERS`) is neither
+>   registered nor deregistered by it.
 
 With `--num-windows N`, the script opens N simulator windows. Each window simulates its startup factory under its
 own identifier (`SimpleTestPuckFactory-1.factory`, `SimpleTestPuckFactory-2.factory`...), so the windows run
