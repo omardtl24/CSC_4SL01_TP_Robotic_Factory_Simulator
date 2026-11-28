@@ -21,10 +21,7 @@ import fr.tp.inf112.projects.robotsim.TestConditions;
 import fr.tp.inf112.projects.robotsim.json.FactoryObjectMapper;
 import fr.tp.inf112.projects.robotsim.model.Factory;
 
-/**
- * Simulation service with the same REST methods as the {@code SimulationController} of the simulation-service module,
- * running on the HTTP server of the JDK so that the remote controller can be tested without Spring.
- */
+// fake of the simulation service (same REST methods) on the JDK http server, to test without Spring
 class FakeSimulationService implements AutoCloseable {
 
 	private static final String START_PATH = "/simulation/start/";
@@ -39,9 +36,7 @@ class FakeSimulationService implements AutoCloseable {
 
 	private final ObjectMapper objectMapper = FactoryObjectMapper.create();
 
-	/**
-	 * Plays the role of the persistence server: returns the factory of an ID, or {@code null} if there is none.
-	 */
+	// replaces the persistence server
 	private final Function<String, Factory> factoryReader;
 
 	private final Map<String, Factory> simulatedFactories = new ConcurrentHashMap<>();
@@ -73,7 +68,7 @@ class FakeSimulationService implements AutoCloseable {
 
 	private void handle(final HttpExchange exchange)
 	throws IOException {
-		// The path is decoded, as the factory IDs received by Spring.
+		// decoded like Spring does
 		final String path = exchange.getRequestURI().getPath();
 
 		try {
@@ -149,9 +144,7 @@ class FakeSimulationService implements AutoCloseable {
 		return true;
 	}
 
-	/**
-	 * Stops a simulation on the service side, as if the service had been restarted.
-	 */
+	// as if the service was restarted
 	void endSimulation(final String factoryId)
 	throws InterruptedException {
 		stop(factoryId);
@@ -177,9 +170,6 @@ class FakeSimulationService implements AutoCloseable {
 		return getRequestCount.get();
 	}
 
-	/**
-	 * Stops the simulations and the server. Can be called several times.
-	 */
 	@Override
 	public synchronized void close()
 	throws InterruptedException {

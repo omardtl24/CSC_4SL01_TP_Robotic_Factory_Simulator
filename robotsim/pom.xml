@@ -28,6 +28,17 @@
 			<groupId>com.fasterxml.jackson.core</groupId>
 			<artifactId>jackson-databind</artifactId>
 		</dependency>
+		<!-- Kafka consumer -->
+		<dependency>
+			<groupId>org.apache.kafka</groupId>
+			<artifactId>kafka-clients</artifactId>
+		</dependency>
+		<!-- Kafka logs to java.util.logging. Optional so it doesn't end up in the Spring service -->
+		<dependency>
+			<groupId>org.slf4j</groupId>
+			<artifactId>slf4j-jdk14</artifactId>
+			<optional>true</optional>
+		</dependency>
 		<dependency>
 			<groupId>fr.tp.inf112.projects</groupId>
 			<artifactId>canvas-viewer</artifactId>
@@ -36,7 +47,7 @@
 			<groupId>fr.tp.inf112.projects</groupId>
 			<artifactId>graph</artifactId>
 		</dependency>
-		<!-- Versions managed by the Spring Boot BOM imported by the parent, as for the simulation service tests. -->
+		<!-- version from the Spring Boot BOM -->
 		<dependency>
 			<groupId>org.junit.jupiter</groupId>
 			<artifactId>junit-jupiter</artifactId>
@@ -51,15 +62,14 @@
 
 	<build>
 		<plugins>
-			<!-- mvn -pl robotsim compile exec:exec@persistence (or @simulator) runs a program from this directory,
-				 so that it reads its .env file. -->
+			<!-- mvn -pl robotsim compile exec:exec@persistence (or @simulator) -->
 			<plugin>
 				<groupId>org.codehaus.mojo</groupId>
 				<artifactId>exec-maven-plugin</artifactId>
 				<configuration>
 					<executable>java</executable>
 					<workingDirectory>${project.basedir}</workingDirectory>
-					<!-- The runtime classpath does not contain the system scoped libraries. -->
+					<!-- runtime scope misses the system libs -->
 					<classpathScope>compile</classpathScope>
 				</configuration>
 				<executions>

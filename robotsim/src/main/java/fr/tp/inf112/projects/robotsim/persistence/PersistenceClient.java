@@ -9,8 +9,7 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 
 /**
- * Sends serialized requests to a {@code PersistenceServer} over a socket and returns its deserialized response.
- * One connection is opened per request.
+ * Socket client of the PersistenceServer (one connection per request).
  */
 public class PersistenceClient {
 
@@ -26,19 +25,12 @@ public class PersistenceClient {
 		this.port = port;
 	}
 
-	/**
-	 * Serializes the given request, sends it to the server and returns the object sent back.
-	 * @param request A {@code Serializable} request object.
-	 * @return The response object of the server.
-	 * @throws IOException If the communication fails or if the server reports an error.
-	 */
 	public Object send(final Object request)
 	throws IOException {
 		try (final Socket socket = new Socket()) {
 			socket.connect(new InetSocketAddress(host, port), CONNECTION_TIMEOUT_MS);
 
-			// The output stream must be created and flushed first since the ObjectInputStream constructor
-			// blocks until it reads the stream header written by the peer.
+			// output first, the ObjectInputStream constructor blocks until it gets the header
 			final ObjectOutputStream objOutStream = new ObjectOutputStream(new BufferedOutputStream(socket.getOutputStream()));
 			objOutStream.writeObject(request);
 			objOutStream.flush();

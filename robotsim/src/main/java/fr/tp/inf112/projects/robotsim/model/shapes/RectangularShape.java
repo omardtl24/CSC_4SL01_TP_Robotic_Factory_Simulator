@@ -10,7 +10,7 @@ public class RectangularShape extends PositionedShape implements RectangleShape 
 
 	private final int width;
 
-	// The JSON name matches the getHeight() getter.
+	// same name as getHeight()
 	@JsonProperty("height")
 	private final int heigth;
 

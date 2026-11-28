@@ -17,22 +17,15 @@ import fr.tp.inf112.projects.robotsim.model.Factory;
 import fr.tp.inf112.projects.robotsim.model.FactoryPersistenceManager;
 
 /**
- * Processes a single client request of the {@link PersistenceServer}. The request is deserialized and its
- * type determines the operation:
- * <ul>
- * <li>{@code String}: the identifier of the factory to read, which is sent back to the client.</li>
- * <li>{@link Factory}: the factory to persist, using its identifier as file name.</li>
- * <li>{@link ListCanvasesRequest}: the names of the stored files are sent back to the client.</li>
- * </ul>
- * If the request fails, an {@code IOException} describing the problem is sent back instead.
+ * Handles one request of the persistence server.
+ * String = read a factory, Factory = save it, ListCanvasesRequest = list the files.
+ * On error an IOException is sent back.
  */
 public class PersistenceRequestProcessor implements Runnable {
 
 	private static final Logger LOGGER = Logger.getLogger(PersistenceRequestProcessor.class.getName());
 
-	/**
-	 * Only classes of the simulator, the canvas viewer, JGraphT and the JDK may be deserialized from the network.
-	 */
+	// only our classes, canvas viewer, JGraphT and the JDK
 	private static final ObjectInputFilter REQUEST_FILTER = ObjectInputFilter.Config.createFilter(
 		"fr.tp.inf112.projects.**;org.jgrapht.**;org.jheaps.**;java.base/*;!*"
 	);
@@ -69,7 +62,7 @@ public class PersistenceRequestProcessor implements Runnable {
 			objOutStream.flush();
 		}
 		catch (final EOFException ex) {
-			// The client closed the connection without sending a request (e.g. a connectivity check).
+			// client closed without sending anything (connection check)
 			LOGGER.log(Level.FINE, "Client " + socket.getRemoteSocketAddress() + " disconnected without sending a request.");
 		}
 		catch (final IOException | ClassNotFoundException ex) {
@@ -102,10 +95,7 @@ public class PersistenceRequestProcessor implements Runnable {
 		throw new IOException("Unsupported request type " + (request == null ? null : request.getClass().getName()) + ".");
 	}
 
-	/**
-	 * Ensures that the identifier is a plain file name, so that clients cannot access files outside of the
-	 * storage directory of the server.
-	 */
+	// no paths allowed, only a file name
 	private String checkCanvasId(final String canvasId)
 	throws IOException {
 		if (canvasId == null || canvasId.isBlank() || canvasId.equals(".") || canvasId.equals("..")

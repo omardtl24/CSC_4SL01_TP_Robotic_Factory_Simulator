@@ -28,10 +28,6 @@ import fr.tp.inf112.projects.robotsim.model.path.AbstractFactoryPathFinder;
 import fr.tp.inf112.projects.robotsim.model.shapes.BasicPolygonShape;
 import fr.tp.inf112.projects.robotsim.model.shapes.CircularShape;
 
-/**
- * Checks that the factory models are converted to JSON text and back with {@link FactoryObjectMapper} without losing
- * data or the references between the components.
- */
 class FactoryJsonSerializationTest {
 
 	private final ObjectMapper objectMapper = FactoryObjectMapper.create();
@@ -76,7 +72,7 @@ class FactoryJsonSerializationTest {
 	throws JsonProcessingException {
 		final JsonNode json = objectMapper.readTree(objectMapper.writeValueAsString(factory));
 
-		// The default typing of FactoryObjectMapper wraps polymorphic values in [class name, value] arrays.
+		// default typing gives [class name, value]
 		assertThat(json.isArray()).isTrue();
 		assertThat(json.get(0).asText()).isEqualTo(Factory.class.getName());
 	}
@@ -184,7 +180,7 @@ class FactoryJsonSerializationTest {
 		assertThat(propertyNames)
 			.contains("@id", "components", "positionedShape", "targetComponents", "pathFinder", "simulationStarted",
 					  "blocked")
-			.doesNotContain("style", "shape", "figures", "observers", "mobile", "livelyLocked", "positionLocks",
+			.doesNotContain("style", "shape", "figures", "observers", "notifier", "mobile", "livelyLocked", "positionLocks",
 							"walls", "graph", "currentPathPositionsIter", "targetComponentsIterator", "lockedPosition",
 							"detouring", "factory");
 	}
@@ -200,7 +196,7 @@ class FactoryJsonSerializationTest {
 
 	@Test
 	void classesOutsideOfTheModelAreRejected() {
-		// A component list containing a JDK class that is not allowed by the polymorphic type validator.
+		// URL is not allowed by the validator
 		final String json = "[\"" + Factory.class.getName() + "\",{\"components\":[\"java.util.ArrayList\",[[\"java.net.URL\",\"http://example.com\"]]]}]";
 
 		assertThatThrownBy(() -> objectMapper.readValue(json, Factory.class)).isInstanceOf(JsonMappingException.class);
@@ -251,7 +247,7 @@ class FactoryJsonSerializationTest {
 	@Test
 	void javaSerializationStillWorks()
 	throws IOException, ClassNotFoundException {
-		// The persistence server stores the factories with Java serialization.
+		// the server still uses Java serialization
 		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 
 		try (final ObjectOutputStream objOutStream = new ObjectOutputStream(bytes)) {

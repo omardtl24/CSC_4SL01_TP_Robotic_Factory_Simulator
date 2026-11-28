@@ -7,6 +7,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
+import org.springframework.kafka.core.KafkaAdmin;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -16,8 +18,7 @@ import fr.tp.inf112.projects.canvas.model.CanvasPersistenceManager;
 import fr.tp.inf112.projects.robotsim.model.Factory;
 
 /**
- * REST methods simulating factory models identified by their ID (the file name of the model on the persistence
- * server). All methods use GET so that they can be called from a web browser.
+ * REST controller of the simulation service. Everything is GET so it can be tested from a browser.
  */
 @RestController
 @RequestMapping("/simulation")
@@ -27,16 +28,20 @@ public class SimulationController {
 
 	private final CanvasPersistenceManager persistenceManager;
 
+	private final KafkaTemplate<String, Factory> simulationEventTemplate;
+
+	private final KafkaAdmin kafkaAdmin;
+
 	private final Map<String, Factory> simulatedFactories = new ConcurrentHashMap<>();
 
-	public SimulationController(final CanvasPersistenceManager persistenceManager) {
+	public SimulationController(final CanvasPersistenceManager persistenceManager,
+								final KafkaTemplate<String, Factory> simulationEventTemplate,
+								final KafkaAdmin kafkaAdmin) {
 		this.persistenceManager = persistenceManager;
+		this.simulationEventTemplate = simulationEventTemplate;
+		this.kafkaAdmin = kafkaAdmin;
 	}
 
-	/**
-	 * Reads the factory model from the persistence server and starts simulating it.
-	 * @return {@code true} if the simulation is running, {@code false} if the model could not be read.
-	 */
 	@GetMapping("/start/{factoryId}")
 	public boolean startSimulation(@PathVariable final String factoryId) {
 		final Factory simulatedFactory = simulatedFactories.get(factoryId);
@@ -64,16 +69,18 @@ public class SimulationController {
 			return false;
 		}
 
+		// the clients use the id they asked for to find the topic
+		factory.setId(factoryId);
+		setEventNotifier(factory);
+
 		simulatedFactories.put(factoryId, factory);
 		LOGGER.info("Starting the simulation of factory '{}'.", factoryId);
 
-		// Factory.startSimulation() only returns when the simulation is stopped, since it waits for the threads of
-		// the mobile components.
+		// startSimulation() blocks until the simulation stops
 		final Thread simulationThread = new Thread(factory::startSimulation, "simulation-" + factoryId);
 		simulationThread.start();
 
-		// Wait for the thread to mark the simulation as started, otherwise a stop request received in the meantime
-		// would be lost and the simulation would never end.
+		// wait until it's really started, otherwise a stop coming right now would be lost
 		while (!factory.isSimulationStarted() && simulationThread.isAlive()) {
 			Thread.onSpinWait();
 		}
@@ -81,9 +88,20 @@ public class SimulationController {
 		return true;
 	}
 
-	/**
-	 * @return The factory model currently simulated, or a 404 response if it is not simulated.
-	 */
+	// if Kafka is down the simulation still runs, clients just have to poll
+	private void setEventNotifier(final Factory factory) {
+		try {
+			final KafkaFactoryModelChangeNotifier notifier = new KafkaFactoryModelChangeNotifier(factory, simulationEventTemplate, kafkaAdmin);
+			factory.setNotifier(notifier);
+			LOGGER.info("The changes of factory '{}' are published to topic '{}'.", factory.getId(), notifier.getTopicName());
+		}
+		catch (final RuntimeException ex) {
+			LOGGER.warn("Unable to create the Kafka topic of factory '{}': its simulation can only be read from the REST methods.",
+						factory.getId(), ex);
+			factory.setNotifier(null);
+		}
+	}
+
 	@GetMapping("/{factoryId}")
 	public ResponseEntity<Factory> getSimulatedFactory(@PathVariable final String factoryId) {
 		final Factory factory = simulatedFactories.get(factoryId);
@@ -99,10 +117,6 @@ public class SimulationController {
 		return ResponseEntity.ok(factory);
 	}
 
-	/**
-	 * Stops the simulation of the factory model and removes it from the simulated ones.
-	 * @return {@code true} if the factory was simulated, {@code false} otherwise.
-	 */
 	@GetMapping("/stop/{factoryId}")
 	public boolean stopSimulation(@PathVariable final String factoryId) {
 		final Factory factory = simulatedFactories.remove(factoryId);

@@ -30,18 +30,17 @@ public class Factory extends Component implements Canvas, Observable {
 	@JsonManagedReference("factory-components")
     private final List<Component> components;
 
+	// transient, created again when needed
 	@JsonIgnore
-	private transient List<Observer> observers;
+	private transient FactoryModelChangedNotifier notifier;
 
-	// Not saved with Java serialization, but sent in JSON so that remote viewers know if the simulation runs.
-	// Volatile since it is read by the threads of the mobile components to know when to stop.
+	// sent in JSON for the remote viewer, volatile because the robot threads read it
 	@JsonProperty
 	private transient volatile boolean simulationStarted;
 	
 	private int pathResolution;
 
-	// Built on first use from the size and path resolution of the factory, which are only known after
-	// deserialization when the factory is created by Jackson or read from a file.
+	// built lazily, the size is only known after deserialization
 	@JsonIgnore
 	private transient ReentrantLock[][] positionLocks;
 
@@ -57,33 +56,39 @@ public class Factory extends Component implements Canvas, Observable {
 		
 		this.pathResolution = pathResolution;
 		components = new ArrayList<>();
-		observers = null;
+		notifier = new LocalFactoryModelChangedNotifier();
 		simulationStarted = false;
 		positionLocks = null;
 	}
 	
-	public List<Observer> getObservers() {
-		if (observers == null) {
-			observers = new ArrayList<>();
-		}
-		
-		return observers;
+	@JsonIgnore
+	public FactoryModelChangedNotifier getNotifier() {
+		return notifier;
+	}
+
+	@JsonIgnore
+	public void setNotifier(final FactoryModelChangedNotifier notifier) {
+		this.notifier = notifier;
 	}
 
 	@Override
 	public boolean addObserver(Observer observer) {
-		return getObservers().add(observer);
+		if (notifier == null) {
+			notifier = new LocalFactoryModelChangedNotifier();
+		}
+
+		return notifier.addObserver(observer);
 	}
 
 	@Override
 	public boolean removeObserver(Observer observer) {
-		return getObservers().remove(observer);
+		return notifier != null && notifier.removeObserver(observer);
 	}
 	
 	@Override
 	public void notifyObservers() {
-		for (final Observer observer : getObservers()) {
-			observer.modelChanged();
+		if (notifier != null) {
+			notifier.notifyObservers();
 		}
 	}
 	
@@ -143,18 +148,11 @@ public class Factory extends Component implements Canvas, Observable {
 		return getPositionLocks()[xIndex][yIndex];
 	}
 
-	/**
-	 * Blocks the calling thread until the lock guarding the grid cell of the given position is acquired.
-	 */
 	public void lockPosition(final Position position) {
 		getPositionLock(position).lock();
 	}
 
-	/**
-	 * Attempts to acquire the lock guarding the grid cell of the given position without waiting.
-	 *
-	 * @return true if the lock was acquired, false if another robot is currently holding it.
-	 */
+	// false if another robot has the cell
 	public boolean tryLockPosition(final Position position) {
 		return getPositionLock(position).tryLock();
 	}

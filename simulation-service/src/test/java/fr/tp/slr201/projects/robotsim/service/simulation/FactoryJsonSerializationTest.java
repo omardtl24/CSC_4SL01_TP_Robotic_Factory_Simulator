@@ -32,10 +32,6 @@ import fr.tp.inf112.projects.robotsim.model.Room;
 import fr.tp.inf112.projects.robotsim.model.path.AbstractFactoryPathFinder;
 import fr.tp.inf112.projects.robotsim.model.shapes.BasicPolygonShape;
 
-/**
- * Checks that the factory models are converted to JSON text and back by the object mapper used by the simulation
- * service, without losing data or the references between the components.
- */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class FactoryJsonSerializationTest {
 
@@ -61,7 +57,7 @@ class FactoryJsonSerializationTest {
 	throws JsonProcessingException {
 		final JsonNode json = objectMapper.readTree(objectMapper.writeValueAsString(factory));
 
-		// The default typing of FactoryObjectMapper wraps polymorphic values in [class name, value] arrays.
+		// default typing gives [class name, value]
 		assertThat(json.isArray()).isTrue();
 		assertThat(json.get(0).asText()).isEqualTo(Factory.class.getName());
 	}
@@ -166,7 +162,7 @@ class FactoryJsonSerializationTest {
 
 		assertThat(propertyNames)
 			.contains("@id", "components", "positionedShape", "targetComponents", "pathFinder", "simulationStarted")
-			.doesNotContain("style", "shape", "figures", "observers", "mobile", "livelyLocked", "positionLocks", "walls", "graph", "currentPathPositionsIter", "targetComponentsIterator",
+			.doesNotContain("style", "shape", "figures", "observers", "notifier", "mobile", "livelyLocked", "positionLocks", "walls", "graph", "currentPathPositionsIter", "targetComponentsIterator",
 							"lockedPosition", "detouring", "factory");
 	}
 
@@ -204,7 +200,7 @@ class FactoryJsonSerializationTest {
 		final Map<Robot, Position> initialPositions = new HashMap<>();
 
 		for (final Robot robot : robots) {
-			// Copied since the position object of the robot is updated when it moves.
+			// copy, the position object changes when it moves
 			initialPositions.put(robot, new Position(robot.getxCoordinate(), robot.getyCoordinate()));
 		}
 
@@ -221,7 +217,7 @@ class FactoryJsonSerializationTest {
 	}
 
 	private static Thread startSimulation(final Factory factoryModel) {
-		// Factory.startSimulation() only returns when the simulation is stopped.
+		// blocks until stopped
 		final Thread simulationThread = new Thread(factoryModel::startSimulation, "test-simulation");
 		simulationThread.start();
 

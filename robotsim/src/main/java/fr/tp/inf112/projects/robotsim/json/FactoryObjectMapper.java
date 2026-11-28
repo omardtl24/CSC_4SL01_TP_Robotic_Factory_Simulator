@@ -13,9 +13,7 @@ import fr.tp.inf112.projects.robotsim.model.Component;
 import fr.tp.inf112.projects.robotsim.model.shapes.PositionedShape;
 
 /**
- * Creates the Jackson object mappers converting the factory models to and from JSON text. The simulation
- * microservice and its clients must use the same configuration so that the type information written for the
- * polymorphic attributes (e.g. the components of a factory) can be read back.
+ * Object mapper for the factories. The service and the clients must use the same one.
  */
 public final class FactoryObjectMapper {
 
@@ -27,7 +25,7 @@ public final class FactoryObjectMapper {
 			.allowIfSubType(PositionedShape.class.getPackageName())
 			.allowIfSubType(Component.class.getPackageName())
 			.allowIfSubType(GridVertex.class.getPackageName())
-			// Points of the polygon shapes.
+			// polygon points
 			.allowIfSubType(BasicPoint.class.getPackageName())
 			.allowIfSubType(ArrayList.class.getName())
 			.allowIfSubType(LinkedHashSet.class.getName())

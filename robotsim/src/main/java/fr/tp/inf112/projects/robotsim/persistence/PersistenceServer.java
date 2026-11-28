@@ -12,10 +12,8 @@ import fr.tp.inf112.projects.robotsim.config.ServiceConfig;
 import fr.tp.inf112.projects.robotsim.model.FactoryPersistenceManager;
 
 /**
- * Server storing the factory models in the directory given by the {@code persistence.storage.directory} property
- * of its {@link ServiceConfig}, and listening on the {@code persistence.port} one. A port given as first argument overrides
- * the configured one. Each client connection is handled by a {@link PersistenceRequestProcessor} running in its
- * own thread.
+ * Persistence server, one thread per client.
+ * Port and folder come from the config (the first argument can override the port).
  */
 public class PersistenceServer {
 

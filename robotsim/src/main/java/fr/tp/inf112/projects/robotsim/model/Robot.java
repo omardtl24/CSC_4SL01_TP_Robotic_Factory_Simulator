@@ -47,22 +47,21 @@ public class Robot extends Component {
 	@JsonIgnore
 	private transient Iterator<Position> currentPathPositionsIter;
 	
-	// Not saved with Java serialization, but sent in JSON so that remote viewers show blocked robots.
+	// sent in JSON so the remote viewer can show it in red
 	@JsonProperty
 	private transient boolean blocked;
 
-	// Read by other robots' threads from isLivelyLocked(), so visibility across threads matters.
+	// read by other robot threads (isLivelyLocked)
 	private volatile Position blockedTargetPosition;
 
-	// True while the robot is trying to step aside to a free neighbouring cell to solve a livelock.
+	// true while stepping aside to get out of a livelock
 	@JsonIgnore
 	private transient boolean detouring;
 
 	@JsonProperty
 	private FactoryPathFinder pathFinder;
 
-	// Grid position currently locked by this robot; held between behave() calls to keep other
-	// robots from moving onto this robot's cell, and released as soon as this robot moves away from it.
+	// cell locked by this robot, released when it leaves it
 	@JsonIgnore
 	private transient Position lockedPosition;
 
@@ -152,7 +151,7 @@ public class Robot extends Component {
 			computePathToCurrentTargetComponent();
 		}
 		else if (currentPathPositionsIter == null) {
-			// The robot was deserialized while heading to its target, so its transient path must be recomputed.
+			// path is transient, lost after deserialization
 			computePathToCurrentTargetComponent();
 		}
 
@@ -174,8 +173,7 @@ public class Robot extends Component {
 		final int x_blocked = blockedTargetPosition.getxCoordinate();
 		final int y_blocked = blockedTargetPosition.getyCoordinate();
 
-		// Move by the path grid resolution (the smallest step of the path finder and of the position locks),
-		// so that the robot always lands on a grid cell and can't get stuck between two cells.
+		// use the grid step so the robot stays on the grid
 		final int step = getFactory().getPathResolution();
 
 		//Closed operation to move in a direction to avoid collision, it might be blocked too, so process may land to on a change grid of position
@@ -207,10 +205,7 @@ public class Robot extends Component {
 		return null;
 	}
 
-	/**
-	 * Checks that the given position is inside the factory, and that its whole grid cell is free of
-	 * obstacles and of other robots, using the same cell size as the path finder.
-	 */
+	// inside the factory and the whole cell is free
 	private boolean isFreeGridPosition(final Position position) {
 		final int step = getFactory().getPathResolution();
 		final int xCoordinate = position.getxCoordinate();
@@ -226,10 +221,7 @@ public class Robot extends Component {
 		return !getFactory().hasObstacleAt(cell) && !getFactory().hasMobileComponentAt(cell, this);
 	}
 	
-	/**
-	 * Claims the lock of the robot's own starting position the first time it moves, so that no other
-	 * robot can move onto this robot's cell while it hasn't started moving yet.
-	 */
+	// lock the starting cell the first time
 	private void ensureCurrentPositionLocked() {
 		if (lockedPosition == null) {
 			final Position currentPosition = getPosition();
@@ -248,16 +240,15 @@ public class Robot extends Component {
 		int displacement = motion == null ? 0 : motion.moveToTarget();
 
 		if (displacement != 0){
-			// The robot is moving again, so it is no longer blocked
+			// moving again
 			blocked = false;
 
-			// The move succeeded: this robot now owns the lock of the target position (acquired in
-			// computeMotion()), so it can safely release the lock of the position it just left.
+			// we have the new cell's lock now, release the old one
 			getFactory().unlockPosition(lockedPosition);
 
 			lockedPosition = new Position(motion.getTargetPosition().getxCoordinate(), motion.getTargetPosition().getyCoordinate());
 
-			// The robot stepped aside to solve a livelock: replan from its new position
+			// after a detour, replan from here
 			if (detouring) {
 				detouring = false;
 				computePathToCurrentTargetComponent();
@@ -266,13 +257,11 @@ public class Robot extends Component {
 			notifyObservers();
 		}
 		else if (motion != null) {
-			// The lock on the target position was acquired but the robot did not actually move there
-			// (e.g. target equals current position): release it immediately to avoid leaking it.
+			// got the lock but didn't move, release it
 			getFactory().unlockPosition(motion.getTargetPosition());
 		}
 		else if (detouring) {
-			// The detour cell was taken in the meantime: give up this detour and replan from the current
-			// position. If the livelock is still there, it will be detected again and another detour tried.
+			// detour cell got taken, replan (livelock will be detected again if still there)
 			detouring = false;
 			blockedTargetPosition = null;
 			computePathToCurrentTargetComponent();
@@ -280,8 +269,7 @@ public class Robot extends Component {
 		else if (isLivelyLocked()) {
 			final Position freeNeighbouringPosition = findFreeNeighbouringPosition();
 
-			// If no neighbour is free (e.g. borders and other robots all around), blockedTargetPosition is
-			// kept, so the livelock is checked again and solving it is retried on the next behave() tick.
+			// if nothing is free we just try again next tick
 			if (freeNeighbouringPosition != null) {
 				blockedTargetPosition = freeNeighbouringPosition;
 				detouring = true;
@@ -296,18 +284,16 @@ public class Robot extends Component {
 		final List<Position> currentPathPositions = pathFinder.findPath(this, currTargetComponent);
 		currentPathPositionsIter = currentPathPositions.iterator();
 
-		// A path was found again, so the robot is no longer blocked
+		// path found, not blocked anymore
 		if (!currentPathPositions.isEmpty()) {
 			blocked = false;
 		}
 	}
 
 	private Motion computeMotion() {
-		// A memorized blocked position must be retried even if the path has no more positions
-		// (e.g. the robot was waiting to enter the last cell of its path).
+		// still retry the blocked position even if the path is empty
 		if (blockedTargetPosition == null && !currentPathPositionsIter.hasNext()) {
-			// The path is used up but the target was not reached (e.g. no path was found): try to
-			// compute a new one, so the robot keeps retrying on every tick until a path is available.
+			// path finished but target not reached, try again
 			computePathToCurrentTargetComponent();
 
 			if (!currentPathPositionsIter.hasNext()) {
@@ -320,9 +306,7 @@ public class Robot extends Component {
 
 		final Position targetPosition = getTargetPosition();
 
-		// Lock the target grid cell before checking it for occupancy, so that no other robot can slip
-		// into it between the check and the actual move. If another robot already holds the lock,
-		// memorize the blocked target position and retry on the next behave() tick.
+		// lock before checking so nobody gets in between, if it's taken retry next tick
 		if (!getFactory().tryLockPosition(targetPosition)) {
 			this.blockedTargetPosition = targetPosition;
 

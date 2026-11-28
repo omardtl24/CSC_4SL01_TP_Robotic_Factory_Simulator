@@ -25,11 +25,16 @@
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-web</artifactId>
 		</dependency>
+		<!-- Kafka -->
+		<dependency>
+			<groupId>org.springframework.kafka</groupId>
+			<artifactId>spring-kafka</artifactId>
+		</dependency>
 		<dependency>
 			<groupId>fr.tp.inf112.projects</groupId>
 			<artifactId>robotsim</artifactId>
 		</dependency>
-		<!-- System scoped dependencies are not transitive. -->
+		<!-- system scope is not transitive -->
 		<dependency>
 			<groupId>fr.tp.inf112.projects</groupId>
 			<artifactId>canvas-viewer</artifactId>
@@ -41,6 +46,12 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<!-- embedded Kafka for the tests -->
+		<dependency>
+			<groupId>org.springframework.kafka</groupId>
+			<artifactId>spring-kafka-test</artifactId>
 			<scope>test</scope>
 		</dependency>
 	</dependencies>

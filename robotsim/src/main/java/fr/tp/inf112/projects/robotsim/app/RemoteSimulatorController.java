@@ -6,12 +6,13 @@ import java.net.URISyntaxException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import org.apache.kafka.common.KafkaException;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import fr.tp.inf112.projects.canvas.controller.Observer;
@@ -19,15 +20,11 @@ import fr.tp.inf112.projects.canvas.model.Canvas;
 import fr.tp.inf112.projects.canvas.model.CanvasPersistenceManager;
 import fr.tp.inf112.projects.robotsim.json.FactoryObjectMapper;
 import fr.tp.inf112.projects.robotsim.model.Factory;
+import fr.tp.inf112.projects.robotsim.model.LocalFactoryModelChangedNotifier;
 
 /**
- * Controller running the simulation of the factory on the simulation microservice instead of in this application.
- * The factory is identified by its ID, and is saved on the persistence server read by the service if it is not
- * stored there yet. A factory without ID (never saved by the user) is simulated under a default ID, but keeps no ID
- * in the viewer, so that saving it still asks the user for a name. Once saved, the displayed copies of the simulated
- * model take that name, while the simulation keeps running on the service under the ID it was started with.
- * While the simulation runs, the model simulated by the service is periodically read and displayed in place of the
- * local one.
+ * Controller that runs the simulation on the simulation service.
+ * The viewer gets the updates from Kafka, or polls the service if Kafka is not available.
  */
 public class RemoteSimulatorController extends SimulatorController {
 
@@ -47,17 +44,19 @@ public class RemoteSimulatorController extends SimulatorController {
 
 	private final ObjectMapper objectMapper;
 
-	/**
-	 * ID under which a factory without ID is simulated, or {@code null} if such a factory cannot be simulated.
-	 */
+	// used when the factory was never saved (no id)
 	private final String defaultFactoryId;
+
+	// null = polling mode
+	private final String kafkaBootstrapServers;
+
+	private final LocalFactoryModelChangedNotifier notifier;
 
 	private Thread viewerUpdateThread;
 
-	/**
-	 * ID of the factory simulated by the service, which differs from the displayed one when a factory simulated
-	 * under the default ID is saved by the user with another name.
-	 */
+	private FactorySimulationEventConsumer eventConsumer;
+
+	// id used on the service, can be different from the displayed one if the user saves during the simulation
 	private String simulatedFactoryId;
 
 	public RemoteSimulatorController(final Factory factoryModel,
@@ -72,19 +71,48 @@ public class RemoteSimulatorController extends SimulatorController {
 									 final String simulationHost,
 									 final int simulationPort,
 									 final String defaultFactoryId) {
+		this(factoryModel, persistenceManager, simulationHost, simulationPort, defaultFactoryId, null);
+	}
+
+	public RemoteSimulatorController(final Factory factoryModel,
+									 final CanvasPersistenceManager persistenceManager,
+									 final String simulationHost,
+									 final int simulationPort,
+									 final String defaultFactoryId,
+									 final String kafkaBootstrapServers) {
 		super(factoryModel, persistenceManager);
 
 		this.defaultFactoryId = defaultFactoryId;
+		this.kafkaBootstrapServers = kafkaBootstrapServers;
 		this.simulationHost = simulationHost;
 		this.simulationPort = simulationPort;
 		httpClient = HttpClient.newHttpClient();
 		objectMapper = FactoryObjectMapper.create();
+		notifier = new LocalFactoryModelChangedNotifier();
+
+		if (factoryModel != null) {
+			factoryModel.setNotifier(notifier);
+		}
 	}
 
-	/**
-	 * Asks the simulation service to start simulating the factory, then updates the viewer with the simulated model
-	 * until the simulation is stopped.
-	 */
+	public LocalFactoryModelChangedNotifier getNotifier() {
+		return notifier;
+	}
+
+	public synchronized boolean isReceivingSimulationEvents() {
+		return eventConsumer != null;
+	}
+
+	@Override
+	public boolean addObserver(final Observer observer) {
+		return notifier.addObserver(observer);
+	}
+
+	@Override
+	public boolean removeObserver(final Observer observer) {
+		return notifier.removeObserver(observer);
+	}
+
 	@Override
 	public synchronized void startAnimation() {
 		final String displayedFactoryId = getFactoryId();
@@ -123,14 +151,41 @@ public class RemoteSimulatorController extends SimulatorController {
 		LOGGER.info("Factory '" + factoryId + "' is simulated by the simulation service.");
 
 		simulatedFactoryId = factoryId;
-		viewerUpdateThread = new Thread(() -> updateViewer(factoryId), "viewer-update-" + factoryId);
+		eventConsumer = connectEventConsumer(factoryId);
+
+		if (eventConsumer == null) {
+			viewerUpdateThread = new Thread(() -> updateViewer(factoryId), "viewer-update-" + factoryId);
+		}
+		else {
+			final FactorySimulationEventConsumer consumer = eventConsumer;
+			viewerUpdateThread = new Thread(consumer::consumeMessages, "viewer-events-" + factoryId);
+		}
+
 		viewerUpdateThread.setDaemon(true);
 		viewerUpdateThread.start();
 	}
 
-	/**
-	 * Asks the simulation service to stop simulating the factory, and stops updating the viewer.
-	 */
+	// returns null in polling mode or if Kafka is down
+	private FactorySimulationEventConsumer connectEventConsumer(final String factoryId) {
+		if (kafkaBootstrapServers == null) {
+			return null;
+		}
+
+		try {
+			final FactorySimulationEventConsumer consumer = new FactorySimulationEventConsumer(this, kafkaBootstrapServers, factoryId);
+			consumer.connect();
+			LOGGER.info("Consuming the simulation events of topic '" + consumer.getTopicName() + "'.");
+
+			return consumer;
+		}
+		catch (final KafkaException ex) {
+			LOGGER.log(Level.WARNING, "Unable to consume the simulation events of factory '" + factoryId + "' from "
+							+ kafkaBootstrapServers + ": polling the simulation service instead.", ex);
+
+			return null;
+		}
+	}
+
 	@Override
 	public synchronized void stopAnimation() {
 		final String factoryId = simulatedFactoryId == null ? getFactoryId() : simulatedFactoryId;
@@ -156,13 +211,8 @@ public class RemoteSimulatorController extends SimulatorController {
 		}
 	}
 
-	/**
-	 * Saves the displayed factory on the persistence server under the given ID, so that the simulation service can
-	 * read it. Called when the service could not start the simulation, which happens when the factory has never been
-	 * saved. A factory without ID is only given the ID while it is saved, so that the viewer still asks the user for
-	 * a name when saving it.
-	 * @return {@code true} if the factory was saved.
-	 */
+	// The service only simulates saved factories, so save it first.
+	// The id is put back after, so the user is still asked for a name when saving.
 	private boolean persistFactory(final String factoryId)
 	throws IOException {
 		final CanvasPersistenceManager persistenceManager = getPersistenceManager();
@@ -188,7 +238,13 @@ public class RemoteSimulatorController extends SimulatorController {
 
 	private void stopViewerUpdates() {
 		if (viewerUpdateThread != null) {
-			viewerUpdateThread.interrupt();
+			if (eventConsumer == null) {
+				viewerUpdateThread.interrupt();
+			}
+			else {
+				// no interrupt here, the consumer has to be woken up to close properly
+				eventConsumer.stop();
+			}
 
 			try {
 				viewerUpdateThread.join();
@@ -198,15 +254,13 @@ public class RemoteSimulatorController extends SimulatorController {
 			}
 
 			viewerUpdateThread = null;
+			eventConsumer = null;
 		}
 
 		stopDisplayedModel();
 	}
 
-	/**
-	 * The last model read from the service may still be marked as simulated: since it is only a copy that is not
-	 * simulated here, stopping it just updates its state and notifies the viewer.
-	 */
+	// the last copy we got may still be marked as running
 	private void stopDisplayedModel() {
 		final Factory factory = (Factory) getCanvas();
 
@@ -215,9 +269,7 @@ public class RemoteSimulatorController extends SimulatorController {
 		}
 	}
 
-	/**
-	 * Periodically reads the model simulated by the service and displays it, until the simulation is stopped.
-	 */
+	// polling mode
 	private void updateViewer(final String factoryId) {
 		try {
 			do {
@@ -237,7 +289,7 @@ public class RemoteSimulatorController extends SimulatorController {
 			while (((Factory) getCanvas()).isSimulationStarted());
 		}
 		catch (final InterruptedException ex) {
-			// Interrupted by stopAnimation().
+			// stopAnimation() was called
 		}
 		catch (final IOException | URISyntaxException ex) {
 			LOGGER.log(Level.SEVERE, "Unable to read factory '" + factoryId + "' from the simulation service.", ex);
@@ -245,10 +297,25 @@ public class RemoteSimulatorController extends SimulatorController {
 		}
 	}
 
-	/**
-	 * Displays a copy of the simulated model under the ID of the displayed one: no ID if the factory was never saved,
-	 * or the name the user gave it when saving it during the simulation.
-	 */
+	// Called by the Kafka consumer. Returns false when the simulation is over.
+	public boolean setCanvas(final String factoryJson) {
+		final Factory remoteFactory;
+
+		try {
+			remoteFactory = objectMapper.readValue(factoryJson, Factory.class);
+		}
+		catch (final JsonProcessingException ex) {
+			LOGGER.log(Level.WARNING, "Ignoring a simulation event that is not a factory model.", ex);
+
+			return true;
+		}
+
+		displayRemoteFactory(remoteFactory);
+
+		return remoteFactory.isSimulationStarted();
+	}
+
+	// keep the id of the displayed factory (null if never saved)
 	private void displayRemoteFactory(final Factory remoteFactory) {
 		final Canvas previousFactory = getCanvas();
 		final String displayedFactoryId = previousFactory == null ? remoteFactory.getId() : previousFactory.getId();
@@ -256,34 +323,21 @@ public class RemoteSimulatorController extends SimulatorController {
 
 		setCanvas(remoteFactory);
 
-		// The user may have saved the previous copy under a new name while it was being replaced.
+		// the user may have saved with a new name in the meantime
 		if (previousFactory != null && !Objects.equals(previousFactory.getId(), displayedFactoryId)) {
 			remoteFactory.setId(previousFactory.getId());
 		}
 	}
 
-	/**
-	 * Replaces the displayed model, moving the observers (the viewer) of the previous model to the new one and
-	 * notifying them so that the viewer refreshes its display.
-	 */
 	@Override
 	public void setCanvas(final Canvas canvasModel) {
-		final Factory previousFactory = (Factory) getCanvas();
-		final List<Observer> observers = previousFactory == null ? List.of()
-																  : new ArrayList<>(previousFactory.getObservers());
-
 		super.setCanvas(canvasModel);
 
 		final Factory factory = (Factory) getCanvas();
 
 		if (factory != null) {
-			for (final Observer observer : observers) {
-				if (!factory.getObservers().contains(observer)) {
-					factory.addObserver(observer);
-				}
-			}
-
-			factory.notifyObservers();
+			factory.setNotifier(notifier);
+			notifier.notifyObservers();
 		}
 	}
 
@@ -293,10 +347,7 @@ public class RemoteSimulatorController extends SimulatorController {
 		return canvas == null ? null : canvas.getId();
 	}
 
-	/**
-	 * Calls the start or stop REST method of the simulation service.
-	 * @return The boolean answered by the service.
-	 */
+	// /simulation/start or /simulation/stop
 	private boolean callSimulationMethod(final String method,
 										 final String factoryId)
 	throws IOException, InterruptedException, URISyntaxException {
@@ -309,9 +360,7 @@ public class RemoteSimulatorController extends SimulatorController {
 		return Boolean.parseBoolean(response.body().strip());
 	}
 
-	/**
-	 * @return The factory model simulated by the service, or {@code null} if it is not simulated.
-	 */
+	// null if not simulated
 	private Factory getRemoteFactory(final String factoryId)
 	throws IOException, InterruptedException, URISyntaxException {
 		final HttpResponse<String> response = sendRequest("/simulation/" + factoryId);
@@ -329,7 +378,7 @@ public class RemoteSimulatorController extends SimulatorController {
 
 	private HttpResponse<String> sendRequest(final String path)
 	throws IOException, InterruptedException, URISyntaxException {
-		// This URI constructor encodes the characters of the factory ID that are not allowed in URLs.
+		// this constructor encodes the special chars of the id
 		final URI uri = new URI("http", null, simulationHost, simulationPort, path, null, null);
 		final HttpRequest request = HttpRequest.newBuilder().uri(uri).GET().build();
 

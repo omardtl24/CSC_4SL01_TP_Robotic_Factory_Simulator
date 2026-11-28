@@ -19,9 +19,7 @@ import fr.tp.inf112.projects.robotsim.model.shapes.BasicPolygonShape;
 import fr.tp.inf112.projects.robotsim.model.shapes.CircularShape;
 import fr.tp.inf112.projects.robotsim.model.shapes.RectangularShape;
 
-/**
- * Factory models used by the tests, built as in the {@code main} method of {@code SimulatorApplication}.
- */
+// same factory as in SimulatorApplication.main
 final class TestFactories {
 
 	static final String FACTORY_ID = "test.factory";

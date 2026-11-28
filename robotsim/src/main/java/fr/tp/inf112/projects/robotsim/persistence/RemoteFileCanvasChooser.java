@@ -7,8 +7,7 @@ import javax.swing.JOptionPane;
 import fr.tp.inf112.projects.canvas.view.FileCanvasChooser;
 
 /**
- * Canvas chooser that lets users pick a canvas among the files stored on the {@code PersistenceServer}, or
- * enter the name of a new one, instead of browsing the local file system.
+ * Lists the files of the PersistenceServer instead of the local disk.
  */
 public class RemoteFileCanvasChooser extends FileCanvasChooser {
 

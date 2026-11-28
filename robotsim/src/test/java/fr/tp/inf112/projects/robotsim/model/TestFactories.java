@@ -10,9 +10,7 @@ import fr.tp.inf112.projects.robotsim.model.shapes.BasicPolygonShape;
 import fr.tp.inf112.projects.robotsim.model.shapes.CircularShape;
 import fr.tp.inf112.projects.robotsim.model.shapes.RectangularShape;
 
-/**
- * Factory models used by the tests, built as in the {@code main} method of {@code SimulatorApplication}.
- */
+// same factory as in SimulatorApplication.main
 public final class TestFactories {
 
 	public static final String FACTORY_ID = "test.factory";
@@ -84,15 +82,13 @@ public final class TestFactories {
 	}
 
 	public static List<Position> robotPositions(final Factory factory) {
-		// Copied since the position objects of the robots are updated when they move.
+		// copy, the positions change when they move
 		return components(factory, Robot.class).stream()
 											   .map(robot -> new Position(robot.getxCoordinate(), robot.getyCoordinate()))
 											   .toList();
 	}
 
-	/**
-	 * @return The value of a private attribute of the model, for the attributes that have no getter.
-	 */
+	// for private fields without getter
 	public static Object getField(final Object object,
 								  final Class<?> declaringClass,
 								  final String fieldName) {

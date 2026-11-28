@@ -34,6 +34,10 @@ public class SimulatorApplication {
 
 	private static final Logger LOGGER = Logger.getLogger(SimulatorApplication.class.getName());
 
+	private static final String EVENTS_UPDATE_MODE = "events";
+
+	private static final String POLLING_UPDATE_MODE = "polling";
+
 	public static void main(String[] args) {
 		LOGGER.info("Starting the robot simulator...");
 		
@@ -44,6 +48,7 @@ public class SimulatorApplication {
 		final String simulationHost;
 		final int simulationPort;
 		final String startupFactoryId;
+		final String kafkaBootstrapServers;
 
 		try {
 			final ServiceConfig config = ServiceConfig.load(SimulatorApplication.class);
@@ -52,6 +57,7 @@ public class SimulatorApplication {
 			simulationHost = config.getString("simulation.host");
 			simulationPort = config.getInt("simulation.port");
 			startupFactoryId = config.getString("simulator.factory.id");
+			kafkaBootstrapServers = getKafkaBootstrapServers(config);
 		}
 		catch (final IOException | RuntimeException ex) {
 			LOGGER.log(Level.SEVERE, "Unable to configure the robot simulator.", ex);
@@ -62,6 +68,8 @@ public class SimulatorApplication {
 		LOGGER.config("Using the persistence server " + persistenceHost + ":" + persistencePort
 					  + " and the simulation service " + simulationHost + ":" + simulationPort + ".");
 		LOGGER.config("The factory displayed at startup is simulated under the ID '" + startupFactoryId + "' until it is saved.");
+		LOGGER.config(kafkaBootstrapServers == null ? "The simulated factories are read periodically from the simulation service."
+													: "The simulation events are consumed from the Kafka broker " + kafkaBootstrapServers + ".");
 		
 		final Factory factory = new Factory(200, 200, "Simple Test Puck Factory", 5);
 		final Room room1 = new Room(factory, new RectangularShape(20, 20, 75, 75), "Production Room 1");
@@ -115,18 +123,33 @@ public class SimulatorApplication {
 	        public void run() {
 				final PersistenceClient persistenceClient = new PersistenceClient(persistenceHost, persistencePort);
 				final RemoteFileCanvasChooser canvasChooser = new RemoteFileCanvasChooser("factory", "Puck Factory", persistenceClient);
-				// The simulation runs on the simulation service, which reads the factory from the persistence server:
-				// the controller saves the factory there if it is not stored yet when the animation is started. The
-				// factory displayed at startup has no ID, so that saving it asks for a name: until then, it is
-				// simulated under the startup ID. Windows given different startup IDs run separate simulations.
+				// Simulated on the service. The startup factory has no id (so Save asks for a name),
+				// it runs under the startup id until then. Different startup ids = separate simulations.
 				final Component factoryViewer = new CanvasViewer(new RemoteSimulatorController(factory,
 																							   new RemoteFactoryPersistenceManager(canvasChooser, persistenceClient),
 																							   simulationHost,
 																							   simulationPort,
-																							   startupFactoryId));
+																							   startupFactoryId,
+																							   kafkaBootstrapServers));
 				canvasChooser.setViewer(factoryViewer);
 				//new CanvasViewer(factory);
 			}
 		});
+	}
+
+	// null = polling mode
+	private static String getKafkaBootstrapServers(final ServiceConfig config) {
+		final String updateMode = config.getString("simulation.update.mode");
+
+		if (POLLING_UPDATE_MODE.equalsIgnoreCase(updateMode)) {
+			return null;
+		}
+
+		if (EVENTS_UPDATE_MODE.equalsIgnoreCase(updateMode)) {
+			return config.getString("kafka.bootstrap.servers");
+		}
+
+		throw new IllegalStateException("Unknown simulation.update.mode '" + updateMode + "': expected "
+										+ EVENTS_UPDATE_MODE + " or " + POLLING_UPDATE_MODE + ".");
 	}
 }

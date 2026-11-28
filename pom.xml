@@ -18,22 +18,18 @@
 
 	<properties>
 		<maven.compiler.release>17</maven.compiler.release>
-		<!-- Keeps the parameter names in the class files, as spring-boot-starter-parent does, so that Spring can bind
-			 @PathVariable parameters to the names used in the URL templates. -->
+		<!-- needed by Spring for @PathVariable names -->
 		<maven.compiler.parameters>true</maven.compiler.parameters>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-		<!-- Directory of the course libraries, relative to the directory of the POM using it: the modules override it
-			 with ${project.basedir}/../libs, since their directory is a child of the root one. -->
+		<!-- course libs folder (modules use ../libs) -->
 		<robotsim.libs.dir>${project.basedir}/libs</robotsim.libs.dir>
-		<!-- Spring Boot 3 still uses Jackson 2 (com.fasterxml.jackson), as in the exercise statement. -->
+		<!-- Spring Boot 3 = Jackson 2, like in the statement -->
 		<spring-boot.version>3.5.6</spring-boot.version>
 		<jgrapht.version>1.5.2</jgrapht.version>
 	</properties>
 
 	<profiles>
-		<!-- Since JDK 26, the JVM warns when Jackson sets the final fields of the model (e.g. the position of the
-			 shapes) while reading JSON text. This option allows it without the warning, but older JVMs refuse to
-			 start with it, hence the profile. The argLine property is read by maven-surefire-plugin. -->
+		<!-- JDK 26+ warns when Jackson sets final fields, older JVMs don't know this option -->
 		<profile>
 			<id>final-field-mutation</id>
 			<activation>
@@ -47,7 +43,7 @@
 
 	<dependencyManagement>
 		<dependencies>
-			<!-- Aligns the versions of Jackson and the other libraries of the plain robotsim module with Spring Boot. -->
+			<!-- same versions as Spring Boot for robotsim too -->
 			<dependency>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-dependencies</artifactId>
@@ -65,7 +61,7 @@
 				<artifactId>jgrapht-core</artifactId>
 				<version>${jgrapht.version}</version>
 			</dependency>
-			<!-- Course libraries that are not published on Maven Central. -->
+			<!-- course libs (not on Maven Central) -->
 			<dependency>
 				<groupId>fr.tp.inf112.projects</groupId>
 				<artifactId>canvas-viewer</artifactId>
@@ -84,8 +80,7 @@
 	</dependencyManagement>
 
 	<build>
-		<!-- Same versions as Spring Boot. Without them, Maven uses old defaults (e.g. maven-compiler-plugin 3.1, which
-			 ignores maven.compiler.release and compiles for Java 5). -->
+		<!-- otherwise Maven uses very old plugin versions -->
 		<pluginManagement>
 			<plugins>
 				<plugin>

@@ -7,8 +7,7 @@ import fr.tp.inf112.projects.canvas.model.CanvasChooser;
 import fr.tp.inf112.projects.canvas.model.impl.AbstractCanvasPersistenceManager;
 
 /**
- * Persistence manager that stores the factory models on a remote {@code PersistenceServer}. The model is
- * serialized and sent to the server, which writes it to its own file system.
+ * Saves and reads the factories on the PersistenceServer instead of local files.
  */
 public class RemoteFactoryPersistenceManager extends AbstractCanvasPersistenceManager {
 
@@ -40,7 +39,7 @@ public class RemoteFactoryPersistenceManager extends AbstractCanvasPersistenceMa
 	}
 
 	/**
-	 * Not supported since it is never called by the canvas viewer.
+	 * Default function.
 	 */
 	@Override
 	public boolean delete(final Canvas canvasModel)

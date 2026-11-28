@@ -22,19 +22,13 @@ import fr.tp.inf112.projects.canvas.model.impl.AbstractCanvasPersistenceManager;
 import fr.tp.inf112.projects.robotsim.json.FactoryObjectMapper;
 import fr.tp.inf112.projects.robotsim.model.Factory;
 
-/**
- * Checks the REST methods of the simulation service, and that the JSON text they send back can be parsed by the
- * clients of the service with {@link FactoryObjectMapper}.
- */
 @SpringBootTest
 @AutoConfigureMockMvc
 class SimulationControllerTest {
 
 	private static final String UNKNOWN_FACTORY_ID = "unknown.factory";
 
-	/**
-	 * Replaces the persistence server, so that the tests do not need it to be running.
-	 */
+	// no persistence server needed
 	@TestConfiguration
 	static class InMemoryPersistenceConfig {
 

@@ -10,20 +10,17 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import fr.tp.inf112.projects.canvas.controller.Observer;
+import fr.tp.inf112.projects.canvas.model.Canvas;
 import fr.tp.inf112.projects.robotsim.TestConditions;
 import fr.tp.inf112.projects.robotsim.model.Factory;
+import fr.tp.inf112.projects.robotsim.model.LocalFactoryModelChangedNotifier;
 import fr.tp.inf112.projects.robotsim.model.Position;
 import fr.tp.inf112.projects.robotsim.model.TestFactories;
 
-/**
- * Checks that the remote controller drives the simulation service and displays the model it simulates, using a
- * {@link FakeSimulationService} instead of the simulation-service module.
- */
+// tests the remote controller against a fake service (no Spring)
 class RemoteSimulatorControllerTest {
 
-	/**
-	 * Contains a space, which must be encoded in the URLs of the REST methods.
-	 */
+	// with a space on purpose, to test the URL encoding
 	private static final String FACTORY_ID = "remote test.factory";
 
 	private FakeSimulationService service;
@@ -34,9 +31,7 @@ class RemoteSimulatorControllerTest {
 
 	private final AtomicInteger viewerNotificationCount = new AtomicInteger();
 
-	/**
-	 * Plays the role of the canvas viewer, which registers itself as an observer through the controller.
-	 */
+	// fake viewer
 	private final Observer viewer = viewerNotificationCount::incrementAndGet;
 
 	@BeforeEach
@@ -55,6 +50,10 @@ class RemoteSimulatorControllerTest {
 		service.close();
 	}
 
+	private static List<Observer> observersOf(final Factory factory) {
+		return ((LocalFactoryModelChangedNotifier) factory.getNotifier()).getObservers();
+	}
+
 	private Factory displayedFactory() {
 		return (Factory) controller.getCanvas();
 	}
@@ -71,7 +70,7 @@ class RemoteSimulatorControllerTest {
 		controller.setCanvas(newFactory);
 
 		assertThat(controller.getCanvas()).isSameAs(newFactory);
-		assertThat(newFactory.getObservers()).containsExactly(viewer);
+		assertThat(observersOf(newFactory)).containsExactly(viewer);
 		assertThat(viewerNotificationCount).hasValue(1);
 	}
 
@@ -82,14 +81,14 @@ class RemoteSimulatorControllerTest {
 
 		controller.setCanvas(newFactory);
 
-		assertThat(newFactory.getObservers()).containsExactly(viewer);
+		assertThat(observersOf(newFactory)).containsExactly(viewer);
 	}
 
 	@Test
 	void setCanvasAcceptsNoModel() {
 		final RemoteSimulatorController emptyController = new RemoteSimulatorController(null, null, "localhost", service.getPort());
 
-		emptyController.setCanvas(null);
+		emptyController.setCanvas((Canvas) null);
 		emptyController.setCanvas(localFactory);
 
 		assertThat(emptyController.getCanvas()).isSameAs(localFactory);
@@ -114,12 +113,12 @@ class RemoteSimulatorControllerTest {
 		waitUntilDisplayedFromService();
 
 		assertThat(controller.isAnimationRunning()).isTrue();
-		assertThat(displayedFactory().getObservers()).containsExactly(viewer);
+		assertThat(observersOf(displayedFactory())).containsExactly(viewer);
 
 		TestConditions.waitUntil("the displayed robots have moved",
 								 () -> !TestFactories.robotPositions(displayedFactory()).equals(initialPositions));
 
-		// The simulation runs on the service only.
+		// local factory shouldn't move
 		assertThat(TestFactories.robotPositions(localFactory)).isEqualTo(initialPositions);
 		assertThat(localFactory.isSimulationStarted()).isFalse();
 	}
@@ -144,9 +143,9 @@ class RemoteSimulatorControllerTest {
 
 		assertThat(service.isSimulated(FACTORY_ID)).isFalse();
 		assertThat(controller.isAnimationRunning()).isFalse();
-		assertThat(displayedFactory().getObservers()).containsExactly(viewer);
+		assertThat(observersOf(displayedFactory())).containsExactly(viewer);
 
-		// Longer than a few update periods: no request may be sent once stopped.
+		// wait a few periods, no request should be sent after stop
 		Thread.sleep(500);
 		assertThat(service.getGetRequestCount()).isEqualTo(getRequestCount);
 	}
@@ -185,7 +184,7 @@ class RemoteSimulatorControllerTest {
 		service.endSimulation(FACTORY_ID);
 
 		TestConditions.waitUntil("the animation is reported as stopped", () -> !controller.isAnimationRunning());
-		assertThat(displayedFactory().getObservers()).containsExactly(viewer);
+		assertThat(observersOf(displayedFactory())).containsExactly(viewer);
 	}
 
 	@Test
@@ -226,7 +225,7 @@ class RemoteSimulatorControllerTest {
 			TestConditions.waitUntil("the model of the service is displayed", () -> unsavedController.getCanvas() != unsavedFactory);
 
 			assertThat(service.getStartedFactoryIds()).containsExactly(FACTORY_ID);
-			// The displayed copies keep no ID, so that saving the factory asks the user for a name.
+			// still no id so Save asks for a name
 			assertThat(unsavedController.getCanvas().getId()).isNull();
 		}
 		finally {
@@ -246,7 +245,7 @@ class RemoteSimulatorControllerTest {
 			unsavedController.startAnimation();
 			TestConditions.waitUntil("the model of the service is displayed", () -> unsavedController.getCanvas() != unsavedFactory);
 
-			// As the viewer does when the user saves the factory under a new name.
+			// like when the user saves with a new name
 			final Factory savedFactory = (Factory) unsavedController.getCanvas();
 			savedFactory.setId("saved.factory");
 
@@ -257,9 +256,28 @@ class RemoteSimulatorControllerTest {
 			unsavedController.stopAnimation();
 		}
 
-		// The simulation started under the default ID is the one stopped.
+		// the one with the default id is stopped
 		assertThat(service.isSimulated(FACTORY_ID)).isFalse();
 		assertThat(unsavedController.getCanvas().getId()).isEqualTo("saved.factory");
+	}
+
+	@Test
+	void unreachableKafkaBrokerFallsBackToPolling()
+	throws Exception {
+		// nothing on port 1 -> Kafka unreachable
+		final RemoteSimulatorController eventController = new RemoteSimulatorController(localFactory, null, "localhost", service.getPort(),
+																						null, "localhost:1");
+
+		try {
+			eventController.startAnimation();
+
+			assertThat(eventController.isReceivingSimulationEvents()).isFalse();
+			TestConditions.waitUntil("the model of the service is displayed", () -> eventController.getCanvas() != localFactory);
+			assertThat(service.getGetRequestCount()).isPositive();
+		}
+		finally {
+			eventController.stopAnimation();
+		}
 	}
 
 	@Test

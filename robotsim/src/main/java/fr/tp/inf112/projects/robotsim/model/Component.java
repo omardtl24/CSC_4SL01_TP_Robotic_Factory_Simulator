@@ -14,11 +14,7 @@ import fr.tp.inf112.projects.canvas.model.Style;
 import fr.tp.inf112.projects.robotsim.model.shapes.PositionedShape;
 import fr.tp.inf112.projects.canvas.model.Shape;
 
-/**
- * Components are referenced from several places of the model (the factory, rooms, areas, robot targets...), so
- * in JSON each one is only written once, in the components of its factory, and referred to by its {@code @id}
- * everywhere else.
- */
+// in JSON a component is written once and then referenced by its @id
 @JsonIdentityInfo(generator = ObjectIdGenerators.IntSequenceGenerator.class, property = "@id")
 public abstract class Component implements Figure, Serializable, Runnable {
 	
@@ -196,11 +192,7 @@ public abstract class Component implements Figure, Serializable, Runnable {
 		}
 	}
 
-	/**
-	 * Called on this component's own worker thread right before it terminates because the simulation
-	 * was stopped. Subclasses that acquire thread-owned resources (e.g. locks) during behave() should
-	 * release them here, since that is guaranteed to still run on the owning thread.
-	 */
+	// called on the component's own thread when the simulation stops (to release locks)
 	protected void onSimulationStopped() {
 	}
 }

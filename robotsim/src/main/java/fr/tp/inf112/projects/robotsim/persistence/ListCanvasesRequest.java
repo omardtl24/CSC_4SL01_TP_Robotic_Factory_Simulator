@@ -3,8 +3,7 @@ package fr.tp.inf112.projects.robotsim.persistence;
 import java.io.Serializable;
 
 /**
- * Request sent to the {@code PersistenceServer} to obtain the identifiers (file names) of the canvases stored
- * in its working directory. The server answers with a {@code String[]}.
+ * Asks the server for the list of saved files (answer is a String[]).
  */
 public class ListCanvasesRequest implements Serializable {
 

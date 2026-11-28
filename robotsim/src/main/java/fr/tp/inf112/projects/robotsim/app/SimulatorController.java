@@ -8,7 +8,7 @@ import fr.tp.inf112.projects.robotsim.model.Factory;
 
 public class SimulatorController implements CanvasViewerController {
 	
-	// Volatile since the remote controller replaces it from another thread than the one painting the viewer.
+	// volatile, the remote controller sets it from another thread
 	private volatile Factory factoryModel;
 	
 	private final CanvasPersistenceManager persistenceManager;

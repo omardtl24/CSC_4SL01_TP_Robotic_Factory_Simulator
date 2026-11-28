@@ -15,9 +15,7 @@ import org.springframework.core.env.SystemEnvironmentPropertySource;
 import fr.tp.inf112.projects.robotsim.config.ServiceConfig;
 
 /**
- * Adds the variables of the {@code .env} file of the working directory to the Spring environment, with a lower
- * priority than the real environment variables but a higher one than {@code application.properties}. As for
- * environment variables, {@code SERVER_PORT} sets the {@code server.port} property.
+ * Loads the .env file into Spring (after env variables, before application.properties).
  */
 public class DotEnvEnvironmentPostProcessor implements EnvironmentPostProcessor {
 

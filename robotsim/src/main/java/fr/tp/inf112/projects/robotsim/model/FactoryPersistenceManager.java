@@ -18,9 +18,7 @@ import fr.tp.inf112.projects.canvas.model.impl.AbstractCanvasPersistenceManager;
 
 public class FactoryPersistenceManager extends AbstractCanvasPersistenceManager {
 	
-	/**
-	 * Directory against which relative canvas identifiers are resolved.
-	 */
+	// relative ids are resolved from here
 	private final Path directory;
 	
 	public FactoryPersistenceManager(final CanvasChooser canvasChooser) {

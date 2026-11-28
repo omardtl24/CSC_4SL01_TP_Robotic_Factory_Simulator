@@ -17,8 +17,7 @@ public class Room extends Component {
 	
 	private static final int WALL_THICKNESS = 5;
 	
-	// Derived from the shape of the room, so built on first use since the shape is only known after
-	// deserialization when the room is created by Jackson.
+	// built lazily, the shape isn't known yet when Jackson creates the room
 	@JsonIgnore
 	private transient volatile PositionedShape[] walls;
 	
