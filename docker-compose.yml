@@ -1,0 +1,27 @@
+services:
+  kafka:
+    build: docker/kafka
+    ports: ["9092:9092"]
+
+  persistence:
+    build: { context: ., dockerfile: docker/persistence/Dockerfile }
+    ports: ["8090:8090"]
+    volumes: [factories:/app/data]
+
+  simulation-service:
+    build: { context: ., dockerfile: docker/simulation-service/Dockerfile }
+    ports: ["8080:8080"]
+    depends_on:
+      kafka: { condition: service_healthy }
+      persistence: { condition: service_healthy }
+
+  simulator:
+    profiles: [gui]
+    build: { context: ., dockerfile: docker/simulator/Dockerfile }
+    environment: [DISPLAY]
+    volumes: [/tmp/.X11-unix:/tmp/.X11-unix]
+    depends_on:
+      simulation-service: { condition: service_healthy }
+
+volumes:
+  factories:

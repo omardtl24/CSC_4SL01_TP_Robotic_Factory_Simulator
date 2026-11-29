@@ -186,6 +186,9 @@ still be polled.
 - **Saving the startup factory asks for a name**, even while it is simulated. From then on the window displays the
   factory under that name, while the running simulation keeps its default identifier on the service until it is
   stopped. Starting again simulates the factory saved under the new name.
+- **The copy saved under the default identifier is deleted** when the user saves the startup factory under another
+  name, with a `DeleteCanvasRequest` sent to the persistence server. It is kept if the user never saves the factory,
+  saves it under the default identifier itself, or opens another factory instead.
 - **Starting again after a stop restarts from the saved file**, not from the positions where the robots were
   stopped, since the service forgets its copy when the simulation stops. To continue from the current positions,
   save the displayed factory before starting again.

@@ -20,8 +20,9 @@ configuration and the REST methods of the simulation service are described in
 |---|---|---|
 | [Each program separately](#running-each-program-separately) | JDK, Maven, Kafka | Developing and debugging one program, in a terminal or in Eclipse. |
 | [`tools/run.sh`](#running-with-toolsrunsh) | JDK, Maven, Bash, Kafka (optional) | Running everything on your machine with one command. |
+| [Docker Compose](#running-with-docker-compose) | Docker, an X server for the window | Running everything, Kafka included, without installing a JDK, Maven or Kafka. |
 
-Both use the same ports: 9092 for the Kafka broker, 8090 for the persistence server and 8080 for the simulation
+All of them use the same ports: 9092 for the Kafka broker, 8090 for the persistence server and 8080 for the simulation
 service. Without Kafka broker, everything still works: the simulator windows then read the simulated factories from
 the REST methods of the simulation service every 100 ms instead of receiving events.
 
@@ -204,6 +205,80 @@ separate simulations at the same time. The servers are stopped when the last win
 
 To keep the servers running between sessions, start each of them in its own terminal with `tools/run.sh kafka`,
 `tools/run.sh persistence` and `tools/run.sh simulation`, then open windows with `tools/run.sh simulator`.
+
+## Running with Docker Compose
+
+Each component has its own Dockerfile in [docker/](docker/), which holds its configuration and its health check:
+[kafka](docker/kafka/Dockerfile) (single broker in KRaft mode, no ZooKeeper), [persistence](docker/persistence/Dockerfile),
+[simulation-service](docker/simulation-service/Dockerfile) and [simulator](docker/simulator/Dockerfile). The last
+three are built from the repository root. [docker-compose.yml](docker-compose.yml) only adds the published ports,
+the volumes and the start order.
+
+### Requirements
+
+- Docker with Docker Compose v2 (`docker compose`). Nothing else: the images build the code with Maven themselves.
+- For the simulator window, an X server (see [The simulator window](#the-simulator-window)).
+
+### Starting and stopping
+
+Run the commands from the repository root.
+
+| Command | What it does |
+|---|---|
+| `docker compose up --build -d` | Builds the images and starts Kafka, the persistence server and the simulation service in the background. |
+| `docker compose --profile gui up --build -d simulator` | Opens a simulator window. Closing it stops its container. |
+| `docker compose --profile gui up -d --scale simulator=3 simulator` | Opens 3 windows, each one running its own simulation. |
+| `docker compose --profile gui run -d --rm simulator` | Opens one more window, with its own simulation. |
+| `docker compose --profile gui run -d --rm -e SIMULATOR_FACTORY_ID=Shared.factory simulator` | Opens a window on a chosen factory id. Windows started with the same id show the same simulation. |
+| `docker compose --profile gui run --rm -e SIMULATION_UPDATE_MODE=polling simulator` | Opens a window that polls the simulation service instead of consuming Kafka events. |
+| `docker compose ps` | Shows the containers and whether they are healthy. |
+| `docker compose logs -f simulation-service` | Follows the logs of one program (`kafka`, `persistence`, `simulation-service`, `simulator`). |
+| `docker compose down` | Stops and removes the containers. The saved factories are kept. |
+| `docker compose down -v` | Same, and also deletes the saved factories. |
+
+Each window container gets its own factory id, `SimpleTestPuckFactory-<container hostname>.factory`, printed at the
+start of its logs, unless `SIMULATOR_FACTORY_ID` is set. Each window saves its startup factory on the persistence
+server under that id when its simulation is started. That copy is deleted when the user saves the factory under
+another name.
+
+The simulation service starts only once Kafka and the persistence server are healthy, and a window only once the
+simulation service is healthy.
+
+### Building one image
+
+Without Compose, each image can be built on its own:
+
+```bash
+docker build -t robotsim-kafka docker/kafka
+docker build -f docker/persistence/Dockerfile -t robotsim-persistence .
+docker build -f docker/simulation-service/Dockerfile -t robotsim-simulation-service .
+docker build -f docker/simulator/Dockerfile -t robotsim-simulator .
+```
+
+### Configuration
+
+The defaults are set in the Dockerfiles (`ENV` lines), with the same variables as the `.env` files of the modules.
+The `.env` files are not copied into the images.
+
+| Container | Port on the host | Address inside the Compose network |
+|---|---|---|
+| `kafka` | 9092 | `kafka:29092` |
+| `persistence` | 8090 | `persistence:8090` |
+| `simulation-service` | 8080 | `simulation-service:8080` |
+
+Because the ports are published on the host, the servers can run in Docker while a window runs from Eclipse or
+with `tools/run.sh simulator`, with its default configuration. The saved factories are kept in the `factories`
+volume.
+
+### The simulator window
+
+The window is a Swing application, so it needs the X server of the host. Compose passes `DISPLAY` (`:0` if it is not
+set) and mounts `/tmp/.X11-unix`.
+
+- **WSL 2 with WSLg** (Windows 11): works as is.
+- **Linux**: allow local containers to use the display first with `xhost +local:`.
+- **macOS, or Windows without WSLg**: start an X server (XQuartz, VcXsrv) that accepts network clients, then run
+  the window with `DISPLAY=host.docker.internal:0 docker compose --profile gui up simulator`.
 
 ## Using the simulator
 

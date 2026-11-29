@@ -1,0 +1,17 @@
+# Build context is the repository root: only the poms, sources, configs and course jars are needed.
+.git
+.vscode
+**/bin/
+**/target/
+**/data/
+**/.env
+**/*.factory
+**/*.log
+**/*.log.[0-9]*
+**/*.log.lck
+enounces/
+doc/
+tools/
+libs/jgrapht/
+docker-compose.yml
+docker/**/Dockerfile
