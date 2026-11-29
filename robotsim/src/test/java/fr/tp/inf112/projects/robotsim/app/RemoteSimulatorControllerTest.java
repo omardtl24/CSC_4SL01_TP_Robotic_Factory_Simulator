@@ -3,6 +3,7 @@ package fr.tp.inf112.projects.robotsim.app;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import fr.tp.inf112.projects.canvas.controller.Observer;
 import fr.tp.inf112.projects.canvas.model.Canvas;
+import fr.tp.inf112.projects.canvas.model.impl.AbstractCanvasPersistenceManager;
 import fr.tp.inf112.projects.robotsim.TestConditions;
 import fr.tp.inf112.projects.robotsim.model.Factory;
 import fr.tp.inf112.projects.robotsim.model.LocalFactoryModelChangedNotifier;
@@ -233,6 +235,133 @@ class RemoteSimulatorControllerTest {
 		}
 
 		assertThat(service.isSimulated(FACTORY_ID)).isFalse();
+	}
+
+	// records the saves and deletes instead of doing them
+	private static class RecordingPersistenceManager extends AbstractCanvasPersistenceManager {
+
+		private final List<String> savedIds = new CopyOnWriteArrayList<>();
+
+		private final List<String> deletedIds = new CopyOnWriteArrayList<>();
+
+		RecordingPersistenceManager() {
+			super(null);
+		}
+
+		@Override
+		public Canvas read(final String canvasId) {
+			return null;
+		}
+
+		@Override
+		public void persist(final Canvas canvasModel) {
+			savedIds.add(canvasModel.getId());
+		}
+
+		@Override
+		public boolean delete(final Canvas canvasModel) {
+			deletedIds.add(canvasModel.getId());
+
+			return true;
+		}
+	}
+
+	// starts the unsaved factory under FACTORY_ID, then runs the test, then stops it
+	private void withSimulatedUnsavedFactory(final RecordingPersistenceManager persistenceManager,
+											 final ControllerTest test)
+	throws Exception {
+		final Factory unsavedFactory = TestFactories.createFactory(null);
+		final RemoteSimulatorController unsavedController = new RemoteSimulatorController(unsavedFactory, persistenceManager,
+																						  "localhost", service.getPort(), FACTORY_ID);
+
+		try {
+			unsavedController.startAnimation();
+			TestConditions.waitUntil("the model of the service is displayed", () -> unsavedController.getCanvas() != unsavedFactory);
+			test.run(unsavedController);
+		}
+		finally {
+			unsavedController.stopAnimation();
+		}
+	}
+
+	private interface ControllerTest {
+
+		void run(RemoteSimulatorController controller)
+		throws Exception;
+	}
+
+	// like Save Canvas of the viewer, after the user chose a name
+	private static void saveAs(final RemoteSimulatorController controller,
+							   final String factoryId)
+	throws Exception {
+		final Canvas displayedFactory = controller.getCanvas();
+		displayedFactory.setId(factoryId);
+		controller.getPersistenceManager().persist(displayedFactory);
+	}
+
+	@Test
+	void savingTheUnsavedFactoryDeletesItsCopyUnderTheDefaultId()
+	throws Exception {
+		final RecordingPersistenceManager persistenceManager = new RecordingPersistenceManager();
+
+		withSimulatedUnsavedFactory(persistenceManager, unsavedController -> {
+			saveAs(unsavedController, "saved.factory");
+
+			assertThat(persistenceManager.savedIds).containsExactly("saved.factory");
+			assertThat(persistenceManager.deletedIds).containsExactly(FACTORY_ID);
+
+			// only once
+			saveAs(unsavedController, "saved again.factory");
+			assertThat(persistenceManager.deletedIds).containsExactly(FACTORY_ID);
+		});
+	}
+
+	@Test
+	void savingUnderTheDefaultIdKeepsIt()
+	throws Exception {
+		final RecordingPersistenceManager persistenceManager = new RecordingPersistenceManager();
+
+		withSimulatedUnsavedFactory(persistenceManager, unsavedController -> {
+			saveAs(unsavedController, FACTORY_ID);
+
+			assertThat(persistenceManager.savedIds).containsExactly(FACTORY_ID);
+			assertThat(persistenceManager.deletedIds).isEmpty();
+		});
+	}
+
+	@Test
+	void savingAnotherOpenedFactoryKeepsTheDefaultCopy()
+	throws Exception {
+		final RecordingPersistenceManager persistenceManager = new RecordingPersistenceManager();
+
+		withSimulatedUnsavedFactory(persistenceManager, unsavedController -> {
+			unsavedController.stopAnimation();
+			// like Open Canvas
+			unsavedController.setCanvas(TestFactories.createFactory("other.factory"));
+			saveAs(unsavedController, "other copy.factory");
+
+			assertThat(persistenceManager.deletedIds).isEmpty();
+		});
+	}
+
+	@Test
+	void savingASavedFactoryDeletesNothing()
+	throws Exception {
+		final RecordingPersistenceManager persistenceManager = new RecordingPersistenceManager();
+		final RemoteSimulatorController savedController = new RemoteSimulatorController(localFactory, persistenceManager,
+																						"localhost", service.getPort(), "default.factory");
+
+		try {
+			savedController.startAnimation();
+			TestConditions.waitUntil("the model of the service is displayed", () -> savedController.getCanvas() != localFactory);
+			saveAs(savedController, "copy.factory");
+
+			assertThat(persistenceManager.savedIds).containsExactly("copy.factory");
+			assertThat(persistenceManager.deletedIds).isEmpty();
+		}
+		finally {
+			savedController.stopAnimation();
+		}
 	}
 
 	@Test

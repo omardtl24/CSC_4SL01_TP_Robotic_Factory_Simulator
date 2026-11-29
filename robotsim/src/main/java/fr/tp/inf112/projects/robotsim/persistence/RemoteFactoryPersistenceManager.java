@@ -39,11 +39,11 @@ public class RemoteFactoryPersistenceManager extends AbstractCanvasPersistenceMa
 	}
 
 	/**
-	 * Default function.
+	 * {@inheritDoc}
 	 */
 	@Override
 	public boolean delete(final Canvas canvasModel)
 	throws IOException {
-		throw new UnsupportedOperationException("Deleting remote canvases is not supported.");
+		return Boolean.TRUE.equals(client.send(new DeleteCanvasRequest(canvasModel.getId())));
 	}
 }

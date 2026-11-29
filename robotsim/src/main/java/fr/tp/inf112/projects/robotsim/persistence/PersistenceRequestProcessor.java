@@ -18,7 +18,7 @@ import fr.tp.inf112.projects.robotsim.model.FactoryPersistenceManager;
 
 /**
  * Handles one request of the persistence server.
- * String = read a factory, Factory = save it, ListCanvasesRequest = list the files.
+ * String = read a factory, Factory = save it, DeleteCanvasRequest = delete it, ListCanvasesRequest = list the files.
  * On error an IOException is sent back.
  */
 public class PersistenceRequestProcessor implements Runnable {
@@ -86,6 +86,13 @@ public class PersistenceRequestProcessor implements Runnable {
 			persistenceManager.persist(factory);
 
 			return Boolean.TRUE;
+		}
+
+		if (request instanceof DeleteCanvasRequest) {
+			final String canvasId = ((DeleteCanvasRequest) request).getCanvasId();
+			LOGGER.info("Deleting factory '" + canvasId + "'.");
+
+			return persistenceManager.delete(checkCanvasId(canvasId));
 		}
 
 		if (request instanceof ListCanvasesRequest) {

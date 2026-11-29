@@ -18,6 +18,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import fr.tp.inf112.projects.canvas.controller.Observer;
 import fr.tp.inf112.projects.canvas.model.Canvas;
 import fr.tp.inf112.projects.canvas.model.CanvasPersistenceManager;
+import fr.tp.inf112.projects.canvas.model.impl.AbstractCanvasPersistenceManager;
 import fr.tp.inf112.projects.robotsim.json.FactoryObjectMapper;
 import fr.tp.inf112.projects.robotsim.model.Factory;
 import fr.tp.inf112.projects.robotsim.model.LocalFactoryModelChangedNotifier;
@@ -59,6 +60,12 @@ public class RemoteSimulatorController extends SimulatorController {
 	// id used on the service, can be different from the displayed one if the user saves during the simulation
 	private String simulatedFactoryId;
 
+	// default id under which the unsaved factory was simulated (and saved), deleted when the user saves it with a name
+	private String defaultFactoryIdToDelete;
+
+	// what the viewer uses to save: also deletes the copy saved under the default id
+	private final CanvasPersistenceManager userPersistenceManager;
+
 	public RemoteSimulatorController(final Factory factoryModel,
 									 final CanvasPersistenceManager persistenceManager,
 									 final String simulationHost,
@@ -89,6 +96,7 @@ public class RemoteSimulatorController extends SimulatorController {
 		httpClient = HttpClient.newHttpClient();
 		objectMapper = FactoryObjectMapper.create();
 		notifier = new LocalFactoryModelChangedNotifier();
+		userPersistenceManager = persistenceManager == null ? null : new UserPersistenceManager(persistenceManager);
 
 		if (factoryModel != null) {
 			factoryModel.setNotifier(notifier);
@@ -151,6 +159,11 @@ public class RemoteSimulatorController extends SimulatorController {
 		LOGGER.info("Factory '" + factoryId + "' is simulated by the simulation service.");
 
 		simulatedFactoryId = factoryId;
+
+		if (displayedFactoryId == null) {
+			defaultFactoryIdToDelete = factoryId;
+		}
+
 		eventConsumer = connectEventConsumer(factoryId);
 
 		if (eventConsumer == null) {
@@ -215,7 +228,8 @@ public class RemoteSimulatorController extends SimulatorController {
 	// The id is put back after, so the user is still asked for a name when saving.
 	private boolean persistFactory(final String factoryId)
 	throws IOException {
-		final CanvasPersistenceManager persistenceManager = getPersistenceManager();
+		// not the one of the viewer: this is not a save of the user
+		final CanvasPersistenceManager persistenceManager = super.getPersistenceManager();
 		final Canvas canvas = getCanvas();
 
 		if (persistenceManager == null || canvas == null) {
@@ -234,6 +248,73 @@ public class RemoteSimulatorController extends SimulatorController {
 		}
 
 		return true;
+	}
+
+	// Save Canvas of the viewer goes through this one
+	@Override
+	public CanvasPersistenceManager getPersistenceManager() {
+		return userPersistenceManager;
+	}
+
+	// Called after the user saved the factory. If it was simulated under the default id, that copy is deleted from the
+	// persistence server, unless the user saved it under that same id.
+	private void deleteDefaultFactoryCopy(final CanvasPersistenceManager persistenceManager,
+										  final Canvas savedCanvas) {
+		final String defaultFactoryId;
+
+		synchronized (this) {
+			defaultFactoryId = defaultFactoryIdToDelete;
+
+			if (defaultFactoryId == null || defaultFactoryId.equals(savedCanvas.getId())) {
+				return;
+			}
+
+			defaultFactoryIdToDelete = null;
+		}
+
+		// the managers only use the id: no need to change the id of the displayed factory
+		final Factory defaultFactoryCopy = new Factory(1, 1, "", 1);
+		defaultFactoryCopy.setId(defaultFactoryId);
+
+		try {
+			if (persistenceManager.delete(defaultFactoryCopy)) {
+				LOGGER.info("Deleted the copy of the factory saved under the default id '" + defaultFactoryId + "'.");
+			}
+		}
+		catch (final IOException | RuntimeException ex) {
+			LOGGER.log(Level.WARNING, "Unable to delete the copy of the factory saved under the default id '" + defaultFactoryId + "'.", ex);
+		}
+	}
+
+	// The persistence manager given to the viewer: same as the one of the controller, plus deleteDefaultFactoryCopy()
+	private class UserPersistenceManager extends AbstractCanvasPersistenceManager {
+
+		private final CanvasPersistenceManager persistenceManager;
+
+		UserPersistenceManager(final CanvasPersistenceManager persistenceManager) {
+			super(persistenceManager.getCanvasChooser());
+
+			this.persistenceManager = persistenceManager;
+		}
+
+		@Override
+		public Canvas read(final String canvasId)
+		throws IOException {
+			return persistenceManager.read(canvasId);
+		}
+
+		@Override
+		public void persist(final Canvas canvasModel)
+		throws IOException {
+			persistenceManager.persist(canvasModel);
+			deleteDefaultFactoryCopy(persistenceManager, canvasModel);
+		}
+
+		@Override
+		public boolean delete(final Canvas canvasModel)
+		throws IOException {
+			return persistenceManager.delete(canvasModel);
+		}
 	}
 
 	private void stopViewerUpdates() {
@@ -321,7 +402,7 @@ public class RemoteSimulatorController extends SimulatorController {
 		final String displayedFactoryId = previousFactory == null ? remoteFactory.getId() : previousFactory.getId();
 		remoteFactory.setId(displayedFactoryId);
 
-		setCanvas(remoteFactory);
+		displayCanvas(remoteFactory);
 
 		// the user may have saved with a new name in the meantime
 		if (previousFactory != null && !Objects.equals(previousFactory.getId(), displayedFactoryId)) {
@@ -331,6 +412,16 @@ public class RemoteSimulatorController extends SimulatorController {
 
 	@Override
 	public void setCanvas(final Canvas canvasModel) {
+		// another factory is opened: the default one is no longer displayed, so it can no longer be saved by the user
+		synchronized (this) {
+			defaultFactoryIdToDelete = null;
+		}
+
+		displayCanvas(canvasModel);
+	}
+
+	// new copy of the simulated factory, or another factory opened by the user
+	private void displayCanvas(final Canvas canvasModel) {
 		super.setCanvas(canvasModel);
 
 		final Factory factory = (Factory) getCanvas();

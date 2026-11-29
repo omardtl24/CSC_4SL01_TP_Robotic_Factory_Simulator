@@ -80,8 +80,11 @@ public class FactoryPersistenceManager extends AbstractCanvasPersistenceManager 
 	@Override
 	public boolean delete(final Canvas canvasModel)
 	throws IOException {
-		final File canvasFile = getFile(canvasModel.getId());
-		
-		return canvasFile.delete();
+		return delete(canvasModel.getId());
+	}
+
+	// false if there was no such file
+	public boolean delete(final String canvasId) {
+		return getFile(canvasId).delete();
 	}
 }
